@@ -10,7 +10,11 @@ function run(command, args, cwd) {
   const isWindows = process.platform === "win32";
   const executable = isWindows ? (process.env.ComSpec || "cmd.exe") : command;
   const commandArgs = isWindows ? ["/d", "/s", "/c", command, ...args] : args;
-  const result = spawnSync(executable, commandArgs, { cwd, stdio: "inherit" });
+  const result = spawnSync(executable, commandArgs, {
+    cwd,
+    stdio: "inherit",
+    env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+  });
   if (result.error) {
     throw result.error;
   }
@@ -19,5 +23,7 @@ function run(command, args, cwd) {
   }
 }
 
-run("yarn", ["build:obsidian"], path.join(componentRoot, "packages/excalidraw"));
+const excalidrawPackageDir = path.join(componentRoot, "packages/excalidraw");
+run("node", ["../../scripts/buildObsidianPackage.js"], excalidrawPackageDir);
+run("corepack", ["pnpm", "gen:types"], excalidrawPackageDir);
 run("npm", ["run", "build"], pluginRoot);

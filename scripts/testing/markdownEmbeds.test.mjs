@@ -1,20 +1,22 @@
 /** Exercise the real postprocessor with deferred image generation, without Electron. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { resolve, posix } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "../..");
+const require = createRequire(import.meta.url);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
 
-function fixture() {
-  const observers = [], timers = new Map(), intervals = new Map(), jobs = [], requests = [], errors = [], released = [], loaders = [], rasters = [], controls = [], controlInstances = [], pluginCleanups = [];
+function fixture({ recognizeImages = true } = {}) {
+  const observers = [], timers = new Map(), intervals = new Map(), jobs = [], requests = [], errors = [], released = [], loaders = [], rasters = [], controls = [], controlInstances = [], pluginCleanups = [], opened = [], notices = [];
   let cacheReady = false;
   const actions = new WeakMap();
   let timerId = 0;
@@ -27,6 +29,8 @@ function fixture() {
     }
   }
   const ownerWindow = {
+    ...eventTarget(),
+    AbortController,
     MutationObserver: Observer,
     setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id),
@@ -36,11 +40,21 @@ function fixture() {
   class Element {
     constructor(classes = "", tag = "div") {
       this.classes = new Set(classes.split(" "));
+      this.classList = this.classes; this.style = { setProperty() {} }; this.events = new Map();
       this.tag = tag; this.attrs = new Map(); this.children = []; this.isConnected = true;
-      this.ownerDocument = { defaultView: ownerWindow };
+      this.ownerDocument = { ...eventTarget(), defaultView: ownerWindow };
+      this.ownerDocument.createElement = tag => {
+        const element = new Element("", tag); element.ownerDocument = this.ownerDocument; return element;
+      };
+      this.ownerDocument.adoptNode = element => { element.ownerDocument = this.ownerDocument; return element; };
       this.ownerDocument.body = { querySelectorAll: () => [] };
     }
     hasClass(cls) { return this.classes.has(cls); }
+    getClientRects() { return this.isConnected ? [{}] : []; }
+    addEventListener(name, callback, options) {
+      this.events.set(name, callback);
+      options?.signal?.addEventListener("abort", () => this.events.delete(name), { once: true });
+    }
     addClass(cls) { this.classes.add(cls); }
     removeClass(cls) { this.classes.delete(cls); }
     getAttribute(key) { return this.attrs.get(key) ?? null; }
@@ -48,6 +62,7 @@ function fixture() {
     removeAttribute(key) { this.attrs.delete(key); }
     hasAttribute(key) { return this.attrs.has(key); }
     get firstElementChild() { return this.children[0] ?? null; }
+    get firstChild() { return this.firstElementChild; }
     hasChildNodes() { return this.children.length > 0; }
     closest(selector) {
       let el = this;
@@ -82,6 +97,7 @@ function fixture() {
   const files = new Map([sourceFile, targetFile, plainFile].map(file => [file.path, file]));
   const frontmatters = new Map();
   const plugin = {
+    drawingEmbedToolbar: {},
     _loaded: true,
     register: callback => pluginCleanups.push(callback),
     awaitInit: async () => {},
@@ -90,9 +106,11 @@ function fixture() {
     isExcalidrawFile: file => file.path.endsWith("excalidraw.md"),
     app: {
       vault: { getAbstractFileByPath: path => files.get(path), getFileByPath: path => files.get(path) },
-      metadataCache: { getFirstLinkpathDest: path => files.get(path), getFileCache: file => ({ frontmatter: frontmatters.get(file.path) }) },
+      metadataCache: { getFirstLinkpathDest: (path, source) => files.get(path.startsWith(".") ? posix.normalize(posix.join(posix.dirname(source), path)) : path), getFileCache: file => ({ frontmatter: frontmatters.get(file.path) }) },
     },
   };
+  plugin.app.plugins = { plugins: { "obsidian-excalidraw-plugin": plugin } };
+  plugin.settings.longPressMobile = 500;
   const queue = { addTask: task => new Promise((resolve, reject) => jobs.push(async () => { try { await task(); resolve(); } catch (e) { reject(e); } })) };
   const image = (name = "result") => {
     const div = new Element(), img = new Element("excalidraw-embedded-img", "img"); img.src = `blob:${name}`; div.appendChild(img); actions.set(img, { target: targetFile.path, isCurrent: () => plugin._loaded }); return div;
@@ -101,8 +119,8 @@ function fixture() {
     const result = deferred(); requests.push({ ...result, attr, isRenderActive }); return result.promise;
   };
   const mocks = {
-    obsidian: { TFile, MarkdownRenderChild: RenderChild },
-    "./drawingEmbedActions": { getDrawingEmbedActions: element => actions.get(element) },
+    obsidian: { TFile, MarkdownRenderChild: RenderChild, Notice: class { constructor(message) { notices.push(message); } } },
+    "./drawingEmbedActions": { getDrawingEmbedActions: element => actions.get(element), setDrawingEmbedActions: (element, value) => actions.set(element, value) },
     "./DrawingEmbedControls": { DrawingEmbedControls: class extends RenderChild {
       constructor(...args) { super(args[0]); controls.push(args); controlInstances.push(this); this.unloadCalls = 0; }
       unload() { this.unloadCalls++; super.unload(); }
@@ -111,27 +129,47 @@ function fixture() {
     "src/shared/GlobalTaskQueue": { getGlobalTaskQueue: () => queue },
     "../../utils/debugHelper": { DEBUGGING: false },
     "../../shared/ImageCache": { getImageCache: () => ({ isReady: () => cacheReady, releaseObsidianURL: url => released.push(url) }) },
+    "../../utils/ownedPNGImage": { hasOwnedPNGImageSource: element => element.tag === "img", discardOwnedPNGImage: () => false, registerOwnedPNGImageSources: () => () => {}, cloneOwnedPNGImage: element => {
+      const copy = new Element("excalidraw-embedded-img", "img"); copy.src = "blob:clone"; copy.ownerDocument = element.ownerDocument; return copy;
+    } },
     "../../shared/EmbeddedFileLoader": { EmbeddedFilesLoader: class { constructor() { this.terminate = false; loaders.push(this); } } },
     "../../types/utilTypes": { PreviewImageType: { PNG: "PNG", SVGIMG: "SVGIMG", SVG: "SVG" } },
-    "../../utils/typechecks": { isInstanceOfHTMLImageElement: el => el.tag === "img" },
-    "../../utils/obsidianUtils": { getSafeFrontmatter: fm => fm ?? {}, getParentOfClass: () => null },
+    "../../utils/typechecks": { isInstanceOfHTMLElement: el => el instanceof Element, isInstanceOfHTMLImageElement: el => recognizeImages && el.tag === "img" },
+    "../../utils/obsidianUtils": { getSafeFrontmatter: fm => fm ?? {}, isObsidianThemeDark: () => false, getParentOfClass: (el, cls) => el.parentElement?.closest(`.${cls}`) ?? null },
     "src/utils/htmlUtils": { setElementDisplay: (el, display) => { if (display === "none") el.addClass("excalidraw-display-none"); else el.removeClass("excalidraw-display-none"); } },
+    "src/utils/styleUtils": { setStyle: (el, properties) => Object.assign(el.style, properties) },
     "../../utils/utils": {
       hasExportTheme: () => false, getWithBackground: () => false, isMaskFile: () => false,
       getEmbeddedFilenameParts: src => ({ hasBlockref: src.includes("#^"), blockref: src.split("#^")[1] }),
     },
   };
-  const context = vm.createContext({ MutationObserver: Observer, window: ownerWindow, createEl: tag => new Element("", tag),
-    console: { error: (...args) => errors.push(args) }, __createImage: createImage, __createRaster: async args => { rasters.push(args); return null; } });
+  mocks["../../utils/obsidianUtils"].getFileCSSClasses = () => [];
+  mocks["../../utils/excalidrawAutomateUtils"] = { getTemplate: async () => ({ elements: [] }) };
+  mocks["src/utils/frameMetadata"] = { getSceneFrames: () => [] };
+  mocks["./openDrawingEmbed"] = { getDrawingEmbedOpenTooltip: () => "Open drawing", openDrawingEmbed: (_plugin, path) => opened.push(path) };
+  mocks["../../constants/constants"] = { DEVICE: { isDesktop: false } };
+  mocks["../editor/embedPadding"] = { withAreaPadding: () => null };
+  const context = vm.createContext({ AbortController, MutationObserver: Observer, window: ownerWindow, createEl: tag => new Element("", tag),
+    console: { error: (...args) => errors.push(args) }, __createImage: createImage, __createRaster: async args => { rasters.push(args); return args.img; } });
   const compile = (source, require) => {
-    const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const code = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     const exports = {};
     vm.runInContext(`(function(require,exports){${code}\n})`, context)(require, exports);
     return exports;
   };
   const dimensions = compile(readFileSync(resolve(root, "src/core/editor/embedDimensions.ts"), "utf8"), () => ({}));
+  const pointerPress = compile(readFileSync(resolve(root, "src/utils/pointerPress.ts"), "utf8"), () => ({}));
+  mocks["../../utils/pointerPress"] = pointerPress;
+  mocks["../../../utils/pointerPress"] = pointerPress;
   const child = compile(readFileSync(resolve(root, "src/core/managers/MarkdownEmbedRenderChild.ts"), "utf8"), name => mocks[name]);
   Object.assign(mocks["../../utils/utils"], compile(readFileSync(resolve(root, "src/utils/embeddedFilenameParts.ts"), "utf8"), () => ({})));
+  const optionDependencies = {
+    "src/core/editor/embedDimensions": dimensions,
+    "./embeddedFilenameParts": mocks["../../utils/utils"],
+    "./obsidianUtils": mocks["../../utils/obsidianUtils"],
+    "./utils": mocks["../../utils/utils"],
+  };
+  mocks["src/utils/drawingEmbedOptions"] = compile(readFileSync(resolve(root, "src/utils/drawingEmbedOptions.ts"), "utf8"), name => optionDependencies[name]);
   let source = readFileSync(resolve(root, "src/core/managers/MarkdownPostProcessor.ts"), "utf8");
   // Stub only image generation. Routing, cleanup, queueing and lifecycle are production code.
   const tree = ts.createSourceFile("processor.ts", source, ts.ScriptTarget.Latest, true);
@@ -142,7 +180,7 @@ function fixture() {
     const name = statement.declarationList.declarations[0].name.getText(tree);
     source = source.slice(0, statement.getStart(tree)) + `const ${name} = ${seams[name]};` + source.slice(statement.end);
   }
-  source += "\nexport { tmpObsidianWYSIWYG, processReadingMode, getIMG };";
+  source += "\nexport { tmpObsidianWYSIWYG, processReadingMode, getIMG, createImgElement };";
   const processor = compile(source, name => name === "./MarkdownEmbedRenderChild" ? child : name === "../editor/embedDimensions" ? dimensions : mocks[name] ?? {});
   processor.initializeMarkdownPostProcessor(plugin);
   const container = new Element("internal-embed markdown-embed"); container.setAttribute("src", targetFile.path);
@@ -153,9 +191,219 @@ function fixture() {
   const flushTimers = () => { for (const [id, callback] of timers) { timers.delete(id); callback(); } };
   const start = () => { assert.ok(jobs.length); const done = jobs.shift()(); return done; };
   const settle = async (name = "result", request = requests.at(-1)) => { const result = image(name); request.resolve(result); await Promise.resolve(); return result; };
-  return { processor, plugin, container, ctx, el, children, render, jobs, requests, errors, released, observers, timers, intervals, loaders, frontmatters, flushTimers, start, settle, image, Element, rasters, controls, controlInstances, cacheReady: value => cacheReady = value,
+  return { processor, plugin, container, ctx, el, children, render, jobs, requests, errors, released, observers, timers, intervals, loaders, frontmatters, flushTimers, start, settle, image, Element, rasters, controls, controlInstances, opened, cacheReady: value => cacheReady = value,
+    files, sourceFile, targetFile, actions, notices,
+    createActionButton: props => new (compile(readFileSync(resolve(root, "src/view/components/menu/ActionButton.tsx"), "utf8"), name => mocks[name] ?? require(name)).ActionButton)(props),
+    compileDrawingExport: (loader, renderer) => compile(readFileSync(resolve(root, "src/utils/drawingEmbedExport.ts"), "utf8"), name => ({
+      ...optionDependencies,
+      "src/shared/EmbeddedFileLoader": { EmbeddedFilesLoader: loader },
+      "src/types/utilTypes": mocks["../../types/utilTypes"],
+      "./drawingEmbedOptions": mocks["src/utils/drawingEmbedOptions"],
+      "./excalidrawAutomateUtils": renderer,
+      "./utils": { getExportPadding: () => 0 },
+    })[name]),
     unloadPlugin: () => { plugin._loaded = false; for (const callback of pluginCleanups.splice(0)) callback(); } };
 }
+
+function eventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(name, callback, { signal } = {}) {
+      listeners.set(name, callback);
+      signal?.addEventListener("abort", () => listeners.delete(name), { once: true });
+    },
+    dispatch(name, event) { listeners.get(name)?.(event); },
+  };
+}
+
+test("drawing embed ignores a canceled touch and still opens on a stationary hold", async () => {
+  const f = fixture();
+  f.plugin.settings.previewImageType = "PNG";
+  f.targetFile.stat = { mtime: 1 };
+  const image = await f.processor.createImgElement({ file: f.targetFile, fname: f.targetFile.path, fwidth: "180", fheight: "", imgstyle: ["excalidraw-embedded-img"] });
+  image.addClass("excalidraw-embedded-img");
+  const pointer = { target: image, pointerId: 7, isPrimary: true, pointerType: "touch", button: 0, clientX: 40, clientY: 40 };
+  image.events.get("pointerdown")(pointer);
+  image.ownerDocument.dispatch("pointercancel", pointer);
+  image.events.get("pointercancel")?.(pointer);
+  f.flushTimers();
+  assert.deepEqual(f.opened, [], "browser scroll takeover must cancel embed navigation without pointerup");
+  image.events.get("pointerdown")(pointer);
+  f.flushTimers();
+  assert.deepEqual(f.opened, [f.targetFile.path]);
+});
+
+test("the tools button cancels a moving touch, preserves tap and keyboard activation, and pins once on hold", () => {
+  const f = fixture();
+  let taps = 0, pins = 0;
+  const control = f.createActionButton({ title: "Script", action: () => taps++, longpress: () => pins++ });
+  const { onPointerDown, onClick } = control.render().props;
+  const button = new f.Element();
+  const pointer = { target: button, pointerId: 7, isPrimary: true, pointerType: "touch", button: 0, clientX: 40, clientY: 40 };
+  const press = () => onPointerDown({ ...pointer, nativeEvent: pointer, currentTarget: button });
+  const click = detail => onClick({ detail, currentTarget: button });
+  press();
+  button.ownerDocument.dispatch("pointermove", { ...pointer, clientY: 60 });
+  f.flushTimers();
+  click(1);
+  assert.deepEqual([pins, taps, f.notices.length], [0, 0, 0]);
+  press();
+  button.ownerDocument.dispatch("pointerup", pointer);
+  click(1);
+  click(0);
+  assert.equal(taps, 2);
+  press();
+  const win = button.ownerDocument.defaultView;
+  win.dispatch("blur", { target: new f.Element() });
+  button.ownerDocument.dispatch("pointerup", pointer);
+  click(1);
+  assert.equal(taps, 3, "focus moving from the panel opener to its button must not eat the first click");
+  press();
+  win.dispatch("blur", { target: win });
+  button.ownerDocument.dispatch("pointerup", pointer);
+  click(1);
+  assert.equal(taps, 3, "the owning window losing focus still cancels the press");
+  press();
+  f.flushTimers();
+  button.ownerDocument.dispatch("pointerup", pointer);
+  click(1);
+  assert.deepEqual([pins, taps, f.notices.length], [1, 3, 1]);
+  press();
+  control.componentWillUnmount();
+  f.flushTimers();
+  assert.equal(pins, 1);
+});
+
+test("PNG fullscreen routing opens the displayed raster without starting the high-resolution exporter", async () => {
+  const f = fixture(); f.plugin.settings.previewImageType = "PNG";
+  f.targetFile.stat = { mtime: 1 };
+  const image = await f.processor.createImgElement({ file: f.targetFile, fname: f.targetFile.path + "#^frame=crop,padding=20", fwidth: "180", fheight: "", imgstyle: [] }, false, undefined, () => true);
+  assert.equal(f.rasters.length, 1);
+  const preview = await f.actions.get(image).create(() => true);
+  assert.ok(preview); assert.notEqual(preview, image);
+  assert.equal(preview.ownerDocument, image.ownerDocument);
+  assert.equal(preview.getAttribute("fileSource"), f.targetFile.path + "#^frame=crop,padding=20");
+  assert.equal(f.rasters.length, 1, "fullscreen must not wait for a second 3x PNG export");
+  assert.equal(await f.actions.get(image).create(() => false), null);
+  assert.equal(f.intervals.size, 0);
+});
+
+test("PNG detail upgrade forces a fresh raster and abort immediately terminates its loader", async () => {
+  const f = fixture(); f.plugin.settings.previewImageType = "PNG"; f.targetFile.stat = { mtime: 1 };
+  const image = await f.processor.createImgElement({ file: f.targetFile, fname: f.targetFile.path, fwidth: "180", fheight: "", imgstyle: [] }, false, undefined, () => true);
+  const controller = new AbortController(), init = deferred(); f.plugin.awaitInit = () => init.promise;
+  const pending = f.actions.get(image).upgrade(() => true, controller.signal), loader = f.loaders.at(-1);
+  assert.equal(loader.terminate, false); controller.abort(); assert.equal(loader.terminate, true);
+  init.resolve(); assert.equal(await pending, null); assert.equal(f.rasters.length, 1); assert.equal(f.intervals.size, 0);
+  f.plugin.awaitInit = async () => {}; f.plugin.settings.previewImageType = "SVG";
+  const next = new AbortController(); const detail = await f.actions.get(image).upgrade(() => true, next.signal);
+  assert.ok(detail); assert.equal(f.rasters.at(-1).forceExport, true); assert.equal(f.rasters.at(-1).cacheReady, false);
+  assert.equal(f.rasters.at(-1).imgAttributes.fwidth, "1600"); assert.equal(detail.ownerDocument, image.ownerDocument);
+  next.abort(); assert.equal(f.loaders.at(-1).terminate, false, "completed request unregisters its abort listener");
+});
+
+test("adopted PNG images retain fast fullscreen detail and disposal when their owning-window instanceof check fails", async () => {
+  const f = fixture({ recognizeImages: false }); f.plugin.settings.previewImageType = "PNG"; f.targetFile.stat = { mtime: 1 };
+  const image = await f.processor.createImgElement({ file: f.targetFile, fname: f.targetFile.path, fwidth: "180", fheight: "", imgstyle: [] }, false, undefined, () => true);
+  const actions = f.actions.get(image), preview = await actions.create(() => true);
+  assert.equal(f.rasters.length, 1, "an adopted owned PNG must not take the fresh-export fallback");
+  assert.equal(typeof actions.upgrade, "function");
+  actions.discard(preview); assert.deepEqual(f.released, ["blob:clone"]); assert.equal(preview.src, "");
+});
+
+for (const context of ["inline", "preview"]) {
+  test(`PNG ${context} images are created in their owning document`, async () => {
+    const f = fixture(); f.plugin.settings.previewImageType = "PNG";
+    const doc = { defaultView: f.container.ownerDocument.defaultView, createElement(tag) {
+      const element = new f.Element("", tag); element.ownerDocument = doc; return element;
+    } };
+    doc.adoptNode = element => { element.ownerDocument = doc; return element; };
+    const anchor = new f.Element(); anchor.ownerDocument = doc;
+    await f.processor.getIMG({ fname: f.targetFile.path, fwidth: "180", fheight: "", imgstyle: [] },
+      false, context === "inline" ? anchor : undefined, () => true, context === "preview", context === "preview" ? doc : undefined);
+    assert.equal(f.rasters.length, 1);
+    assert.equal(f.rasters[0].img.ownerDocument, doc);
+  });
+}
+
+test("#3040 Live Preview uses the rendered drawing identity for a host-relative embed", async () => {
+  const f = fixture();
+  f.files.delete(f.sourceFile.path); f.sourceFile.path = "Excalidraw/Drawings/Test.excalidraw.md";
+  f.files.set(f.sourceFile.path, f.sourceFile); f.ctx.sourcePath = f.sourceFile.path;
+  f.container.setAttribute("src", "../Excalidraw/Drawings/Test.excalidraw.md#^area=abcdefgh,padding=20");
+  const rendered = f.render();
+  assert.equal(f.jobs.length, 1, "relative link is already resolved by the drawing render context");
+  const job = f.start();
+  assert.equal(f.requests[0].attr.fname, f.sourceFile.path + "#^area=abcdefgh,padding=20");
+  await f.settle(); await job; await rendered;
+  assert.equal(f.container.hasAttribute("ready"), true);
+});
+
+test("#3039 a claimed Reading section renders while detached and survives later attachment", async () => {
+  const f = fixture(), section = new f.Element(), embed = section.appendChild(new f.Element("internal-embed"));
+  section.isConnected = embed.isConnected = false; embed.setAttribute("src", "target.excalidraw.md");
+  const rendered = f.processor.markdownPostProcessor(section, f.ctx);
+  assert.equal(embed.hasClass("is-loaded"), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.jobs.length, 1, "claimed detached embeds must not be abandoned");
+  const job = f.start();
+  assert.equal(f.requests[0].isRenderActive(), true, "loader follows context lifetime, not temporary attachment");
+  const image = await f.settle(); await job; await rendered;
+  section.isConnected = embed.isConnected = true;
+  assert.equal(section.querySelector(".excalidraw-embedded-img"), image.firstElementChild);
+});
+
+test("Reading callbacks deduplicate deferred renders and retire controls when the image is replaced", async () => {
+  const f = fixture(), embed = new f.Element("internal-embed"); embed.setAttribute("src", "target.excalidraw.md");
+  const first = f.processor.processReadingMode([embed], f.ctx, true);
+  const duplicate = f.processor.processReadingMode([embed], f.ctx, true);
+  assert.equal(f.jobs.length, 1);
+  const job = f.start(); const image = await f.settle(); await job; await Promise.all([first, duplicate]);
+  assert.equal(embed.children[0], image); assert.equal(f.controlInstances.length, 1);
+  await f.processor.processReadingMode([embed], f.ctx, true); assert.equal(f.jobs.length, 0);
+  embed.setAttribute("width", "120"); f.observers.find(observer => observer.el === embed).fire("width"); f.flushTimers();
+  const refresh = f.start(); const resized = await f.settle("reading-resized"); await refresh;
+  assert.equal(embed.children[0], resized); assert.equal(f.controlInstances[0]._loaded, false);
+  assert.equal(f.controlInstances[1]._loaded, true); f.children[0].unload();
+  assert.equal(f.controlInstances[1]._loaded, false);
+});
+
+test("a native Live Preview placeholder uses the drawing renderer and follows a padding reference change", async () => {
+  const f = fixture();
+  const embed = new f.Element("internal-embed is-loaded markdown-embed");
+  embed.setAttribute("src", f.targetFile.path);
+  assert.equal(f.processor.renderLivePreviewDrawingEmbed(embed, f.ctx.sourcePath, f.ctx), true);
+  assert.equal(f.processor.renderLivePreviewDrawingEmbed(embed, f.ctx.sourcePath, f.ctx), true);
+  assert.equal(f.jobs.length, 1, "the native widget keeps one render owner");
+  const initial = f.start();
+  await f.settle();
+  await initial;
+  assert.equal(embed.hasAttribute("ready"), true);
+  f.observers.find(observer => observer.el === embed).fire("src");
+  assert.equal(embed.hasAttribute("ready"), true);
+  assert.equal(f.timers.size, 0);
+  const withPadding = f.targetFile.path + "#^as-image,padding=68";
+  embed.setAttribute("src", withPadding);
+  f.observers.find(observer => observer.el === embed).fire("src");
+  f.flushTimers();
+  const update = f.start();
+  assert.equal(f.requests.at(-1).attr.fname, withPadding);
+  const image = await f.settle("updated-padding");
+  await update;
+  assert.equal(embed.firstElementChild, image);
+});
+
+test("Reading context retirement cancels queued and in-flight detached images", async () => {
+  for (const duringExport of [false, true]) {
+    const f = fixture(), embed = new f.Element("internal-embed"); embed.setAttribute("src", "target.excalidraw.md"); embed.isConnected = false;
+    const render = f.processor.processReadingMode([embed], f.ctx, true);
+    const job = duringExport ? f.start() : null; f.children[0].unload();
+    if (duringExport) { assert.equal(f.requests[0].isRenderActive(), false); await f.settle("cancelled-reading"); }
+    await (job ?? f.start()); await render;
+    assert.equal(embed.children.length, 0); assert.equal(f.controls.length, 0);
+    if (duringExport) assert.ok(f.released.includes("blob:cancelled-reading"));
+  }
+});
 
 test("plugin unload releases Reading controls and context cleanup removes owners from its registry", async () => {
   for (const contextFirst of [false, true]) {
@@ -197,7 +445,10 @@ test("Reading controls are read-only and absent in nested, print, hover, Canvas 
     const rendered = f.processor.processReadingMode([embed], f.ctx, true), job = f.start();
     await f.settle(); await job; await rendered;
     assert.equal(f.controls.length, ancestor ? 0 : 1, ancestor);
-    if (!ancestor) assert.equal(f.controls[0].length, 2, "Reading mode has no source binding");
+    if (!ancestor) {
+      assert.equal(f.controls[0][2], undefined, "Reading mode has no source binding");
+      assert.equal(f.controls[0][3], f.plugin.drawingEmbedToolbar, "Reading uses the shared toolbar visibility");
+    }
   }
 });
 
@@ -306,12 +557,12 @@ test("ordinary image embeds, text references and code blocks remain native", asy
   }
 });
 
-test("Reading mode skips a detached candidate without suppressing a later live drawing", async () => {
+test("Reading mode ignores an unrecognized detached candidate without suppressing a later drawing", async () => {
   const f = fixture(); const detached = new f.Element(); detached.isConnected = false;
   const parent = new f.Element(), live = parent.appendChild(new f.Element("internal-embed")); live.setAttribute("src", "target.excalidraw.md");
   const rendered = f.processor.processReadingMode([detached, live], f.ctx);
   assert.equal(f.jobs.length, 1); const job = f.start(); const result = await f.settle(); await job; await rendered;
-  assert.equal(parent.children[0], result);
+  assert.equal(live.children[0], result);
 });
 
 test("image loader cancellation follows context lifetime and always clears its interval", async () => {
@@ -343,22 +594,70 @@ test("Reading mode resolves explicit self-images, but ignores empty and ordinary
     const rendered = f.processor.processReadingMode([embed], f.ctx);
     if (src === "#^as-image") {
       const job = f.start(); assert.equal(f.requests[0].attr.fname, `${f.ctx.sourcePath}#^as-image`);
-      const result = await f.settle(); await job; await rendered; assert.equal(parent.children[0], result);
+      const result = await f.settle(); await job; await rendered; assert.equal(embed.children[0], result);
     } else { await rendered; assert.equal(f.jobs.length, 0); assert.equal(parent.children[0], embed); }
   }
 });
 
-test("Reading mode preserves a target's Markdown side unless the link explicitly requests an image", async () => {
-  for (const property of ["excalidraw-open-md", "excalidraw-embed-md"]) {
-    for (const suffix of ["", "#^as-image"]) {
-      const f = fixture(); const parent = new f.Element(); const embed = parent.appendChild(new f.Element("internal-embed")); embed.setAttribute("src", `target.excalidraw.md${suffix}`);
-      f.frontmatters.set("target.excalidraw.md", { [property]: true });
-      const rendered = f.processor.processReadingMode([embed], f.ctx);
-      if (suffix) { const job = f.start(); await f.settle(); await job; await rendered; assert.notEqual(parent.children[0], embed); }
-      else { await rendered; assert.equal(f.jobs.length, 0); assert.equal(parent.children[0], embed); }
+for (const mode of ["Reading mode", "Live Preview"]) {
+  test(`${mode} uses embed-md for the Markdown side and honors explicit images`, async () => {
+    for (const property of ["excalidraw-open-md", "excalidraw-embed-md"]) {
+      for (const suffix of ["", "#^as-image"]) {
+        const f = fixture();
+        f.container.setAttribute("src", f.targetFile.path + suffix);
+        const frontmatter = { [property]: true };
+        f.frontmatters.set(f.targetFile.path, frontmatter);
+        if (mode === "Live Preview") {
+          f.ctx.sourcePath = f.targetFile.path;
+          f.ctx.frontmatter = frontmatter;
+        }
+        const rendered = mode === "Reading mode"
+          ? f.processor.processReadingMode([f.container], f.ctx) : f.render();
+        const expectImage = property === "excalidraw-open-md" || !!suffix;
+        assert.equal(f.jobs.length, expectImage ? 1 : 0, property + suffix);
+        if (expectImage) {
+          const job = f.start();
+          const image = await f.settle();
+          await job; await rendered;
+          assert.equal(f.container.children[0], image);
+        } else {
+          await rendered;
+          assert.equal(f.container.children[0], f.el);
+        }
+      }
     }
-  }
-});
+  });
+}
+
+for (const [title, properties, showDrawing, expectImage] of [
+  ["a regular drawing", {}, false, true],
+  ["an open-md drawing with the hover setting off", { "excalidraw-open-md": true }, false, false],
+  ["an open-md drawing with the hover setting on", { "excalidraw-open-md": true }, true, true],
+  ["an embed-md drawing with the hover setting on", { "excalidraw-embed-md": true, "excalidraw-open-md": true }, true, false],
+]) {
+  test(`Page Preview shows the correct side for ${title}`, async () => {
+    const f = fixture();
+    f.plugin.settings.renderImageInHoverPreviewForMDNotes = showDrawing;
+    const hover = new f.Element("hover-popover");
+    const preview = hover.appendChild(new f.Element("markdown-embed"));
+    const section = preview.appendChild(new f.Element("mod-frontmatter"));
+    section.appendChild(new f.Element("frontmatter"));
+    const frontmatter = { "excalidraw-plugin": "parsed", ...properties };
+    f.frontmatters.set(f.ctx.sourcePath, frontmatter);
+    const rendered = f.processor.markdownPostProcessor(section, { ...f.ctx, containerEl: preview, frontmatter });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.jobs.length, expectImage ? 1 : 0);
+    if (expectImage) {
+      const job = f.start();
+      const image = await f.settle();
+      await job; await rendered;
+      assert.equal(preview.firstChild, image.firstChild);
+    } else {
+      await rendered;
+      assert.ok(section.querySelector(".frontmatter"));
+    }
+  });
+}
 
 test("nested Markdown-side drawings and PNGs remain visible; drawing metadata stays hidden", async () => {
   for (const property of ["excalidraw-open-md", "excalidraw-embed-md", null]) {
@@ -367,10 +666,12 @@ test("nested Markdown-side drawings and PNGs remain visible; drawing metadata st
       f.frontmatters.set(f.ctx.sourcePath, f.ctx.frontmatter);
       const section = new f.Element("el-p excalidraw-display-none"); const embed = section.appendChild(new f.Element("internal-embed")); embed.setAttribute("src", src);
       const rendered = f.processor.markdownPostProcessor(section, f.ctx); await new Promise(resolve => setImmediate(resolve));
-      if (property && src !== "image.png") { const job = f.start(); await f.settle(); await job; }
+      const showsMarkdownSide = property === "excalidraw-embed-md";
+      assert.equal(f.jobs.length, showsMarkdownSide && src !== "image.png" ? 1 : 0);
+      if (showsMarkdownSide && src !== "image.png") { const job = f.start(); await f.settle(); await job; }
       await rendered;
-      assert.equal(section.hasClass("excalidraw-display-none"), !property);
-      if (property && src === "image.png") assert.equal(section.children[0], embed);
+      assert.equal(section.hasClass("excalidraw-display-none"), !showsMarkdownSide);
+      if (showsMarkdownSide && src === "image.png") assert.equal(section.children[0], embed);
     }
   }
 });
@@ -392,7 +693,7 @@ test("PDF postprocessing claims drawing images before native embed discovery", a
   assert.equal(f.requests.length, 0, "claiming an image does not bypass settings readiness");
   settings.resolve(); await new Promise(resolve => setImmediate(resolve));
   const job = f.start(); const image = await f.settle(); await job; await rendered;
-  assert.equal(section.children[0], image, "PDF rendering awaits the actual drawing image");
+  assert.equal(draw.children[0], image, "PDF rendering awaits the actual drawing image");
   assert.equal(section.children[1], plain, "native images remain untouched");
 });
 
@@ -404,9 +705,63 @@ test("synchronous embed ownership preserves native text and hybrid Markdown", as
     const sources = ["target.excalidraw.md", "target.excalidraw.md#^text", "target.excalidraw.md#Heading", "target.excalidraw.md#^as-image", "target.excalidraw.md#^group=abcdefgh", "target.excalidraw.md#^area=abcdefgh", "target.excalidraw.md#^clippedframe=Slide", "image.png", "missing.md"];
     const embeds = sources.map(src => { const el = section.appendChild(new f.Element("internal-embed")); el.setAttribute("src", src); return el; });
     const rendered = f.processor.markdownPostProcessor(section, f.ctx);
-    assert.deepEqual(embeds.map(el => el.hasClass("is-loaded")), [!property, false, false, true, true, true, true, false, false]);
+    assert.deepEqual(embeds.map(el => el.hasClass("is-loaded")), [property !== "excalidraw-embed-md", false, false, true, true, true, true, false, false]);
     await new Promise(resolve => setImmediate(resolve));
     while (f.jobs.length) { const job = f.start(); await f.settle(); await job; }
     await rendered;
   }
+});
+
+
+test("EA Markdown drawing export scopes asset approval, link mapping, cancellation and cleanup to a call", async () => {
+  const f = fixture();
+  f.targetFile.stat = { mtime: 1, size: 100 };
+  const owner = { importNode: svg => ({ ...svg, ownerDocument: owner }) };
+  const loaders = [];
+  class Loader {
+    constructor() { loaders.push(this); }
+    emptyPDFDocsMap() { this.released = true; }
+  }
+  const input = {
+    file: f.targetFile,
+    getFile: id => id === "permitted" ? { file: f.files.get("image.png"), linkParts: { original: "image.png" } } : null,
+    scene: { elements: [
+      { type: "image", fileId: "permitted" },
+      { type: "image", fileId: "permitted" },
+      { type: "image", fileId: "excluded" },
+      { type: "image", fileId: "deleted", isDeleted: true },
+    ] },
+  };
+  let exported;
+  const { renderMarkdownDrawingEmbed } = f.compileDrawingExport(Loader, {
+    createSVG: async (...args) => {
+      const scope = args.at(-1);
+      const assets = await scope.loadAssets(input, new Set(["permitted", "deleted"]));
+      exported = { assets, link: scope.mapLink?.("[[private]]", scope.file), theme: args[4], withTheme: args[2].withTheme };
+      return { ownerDocument: {} };
+    },
+  });
+  const options = { sourcePath: f.sourceFile.path, format: "svg" };
+  const calls = [], asset = { dataURL: "data:image/png;base64,AA==", mimeType: "image/png", size: { width: 1, height: 1 } };
+  const result = await renderMarkdownDrawingEmbed(f.plugin, "![[./target.excalidraw.md|180]]", {
+    ...options, theme: "dark", resolveAsset: ref => { calls.push(ref); return asset; }, mapLink: () => null,
+  }, owner);
+  assert.equal(result.svg.ownerDocument, owner);
+  assert.equal(result.width, "180");
+  assert.equal(result.theme, "dark");
+  assert.equal(exported.theme, "dark");
+  assert.equal(exported.withTheme, true);
+  assert.equal(exported.assets.length, 1);
+  assert.equal(exported.assets[0].dataURL, asset.dataURL);
+  assert.equal(exported.link, null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].file, f.files.get("image.png"));
+  assert.equal(calls[0].link, "image.png");
+  assert.ok(loaders[0].terminate && loaders[0].released);
+
+  const signal = new AbortController();
+  await assert.rejects(renderMarkdownDrawingEmbed(f.plugin, f.targetFile.path, {
+    ...options, signal: signal.signal, resolveAsset: async () => { signal.abort(); return asset; },
+  }, owner), { name: "AbortError" });
+  assert.ok(loaders[1].terminate && loaders[1].released);
 });

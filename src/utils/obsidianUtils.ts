@@ -578,6 +578,8 @@ export const foldExcalidrawSection = (view: MarkdownView) => {
       { from: foldStart.ed, to: lineCount - 1 },
     ];
 
+    // CodeMirror applies the fold ranges in the order supplied by Obsidian.
+    foldPositions.sort((a, b) => a.from - b.from);
     view.currentMode.applyFoldInfo({ folds: foldPositions, lines: lineCount });
   }
 };
@@ -699,6 +701,7 @@ export function strictArrayBuffer(
 // 1. Map your custom 'type' strings to actual TypeScript types
 type FrontmatterTypeMap = {
   text: string;
+  multitext: string[];
   checkbox: boolean;
   number: number;
 };

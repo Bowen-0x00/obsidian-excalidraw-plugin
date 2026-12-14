@@ -15,9 +15,21 @@
         {
           "path": "src/core/managers/PluginSettingsManager.ts",
           "symbol": "export class PluginSettingsManager"
+        },
+        {
+          "path": "src/shared/Dialogs/FloatingModal.ts",
+          "symbol": "export class FloatingModal"
         }
       ],
       "tests": [
+        {
+          "layer": "source",
+          "path": "scripts/testing/eventManagerSaving.source.test.mjs",
+          "cases": [
+            "click and file-menu saving ignore a retired editor before reading its persistence state",
+            "click and file-menu saving retain the live dirty editor behavior"
+          ]
+        },
         {
           "layer": "source",
           "path": "scripts/testing/package.source.test.mjs",
@@ -66,6 +78,27 @@
             "destination closure during migration grace settles without recreating a retired leaf",
             "destination closure during migration replacement yield settles without recreating a retired leaf"
           ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/extrasUnavailable.test.mjs",
+          "cases": [
+            "an enabled Extras plugin with an absent or incomplete API cancels service access cleanly"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/floatingModal.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/floatingModal.source.test.mjs::closing a floating modal before deferred setup cancels its listeners and positioning"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/obsidianCompatibility.mjs",
+          "cases": [
+            "native:obsidian-property-registration"
+          ]
         }
       ],
       "fixtures": [],
@@ -90,9 +123,56 @@
         {
           "path": "src/view/managers/ViewSaveCoordinator.ts",
           "symbol": "export class ViewSaveCoordinator"
+        },
+        {
+          "path": "src/utils/frameMetadata.ts",
+          "symbol": "export function syncFrameAnchors"
+        },
+        {
+          "path": "src/view/managers/FrameThumbnailController.ts",
+          "symbol": "export class FrameThumbnailController"
+        },
+        {
+          "path": "src/shared/Dialogs/FrameNavigator.ts",
+          "symbol": "export class FrameNavigator"
+        },
+        {
+          "path": "src/core/editor/embedFrame.ts",
+          "symbol": "export function rewriteEmbedFrame"
+        },
+        {
+          "path": "src/view/managers/DrawingImagePreviewController.ts",
+          "symbol": "export class DrawingImagePreviewController"
+        },
+        {
+          "path": "src/shared/Dialogs/DrawingImagePreviewPopover.ts",
+          "symbol": "export class DrawingImagePreviewPopover"
+        },
+        {
+          "path": "src/utils/drawingPreviewLink.ts",
+          "symbol": "export function rewriteDrawingPreviewLink"
+        },
+        {
+          "path": "src/utils/thumbnailPadding.ts",
+          "symbol": "export function getThumbnailPaddingConfig"
+        },
+        {
+          "path": "src/utils/drawingPadding.ts",
+          "symbol": "export function getDrawingPaddingMax"
+        },
+        {
+          "path": "src/utils/drawingPreviewScene.ts",
+          "symbol": "export async function readDrawingPreviewElements"
         }
       ],
       "tests": [
+        {
+          "layer": "source",
+          "path": "scripts/testing/sceneAppState.test.mjs",
+          "cases": [
+            "node:scripts/testing/sceneAppState.test.mjs::Markdown scene payload preserves both hint values and every input device"
+          ]
+        },
         {
           "layer": "source",
           "path": "scripts/testing/persistence.source.test.mjs",
@@ -121,7 +201,10 @@
         {
           "layer": "native",
           "path": "scripts/testing/host/textSaveShortcut.mjs",
-          "cases": ["native:workflow-text-save-2941:main", "native:workflow-text-save-2941:popout"]
+          "cases": [
+            "native:workflow-text-save-2941:main",
+            "native:workflow-text-save-2941:popout"
+          ]
         },
         {
           "layer": "source",
@@ -138,6 +221,133 @@
           "path": "scripts/testing/host/coldStart.mjs",
           "cases": [
             "native:cold-durable-restoration"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/frameMetadata.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/frameMetadata.source.test.mjs::frame anchors include actual regular and marker names, preserving order and punctuation",
+            "node:scripts/testing/frameMetadata.source.test.mjs::frame metadata replaces only its own multiline property and leaves invalid YAML untouched",
+            "node:scripts/testing/frameMetadata.source.test.mjs::thumbnail YAML uses exact unique names and supports manual edits, commas and suffixes"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/framePreview.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/framePreview.source.test.mjs::default thumbnails resolve exact YAML names while explicit whole/frame and ordinary exports retain precedence",
+            "node:scripts/testing/framePreview.source.test.mjs::missing, ambiguous and invalid thumbnails fall back to the complete scene",
+            "node:scripts/testing/framePreview.source.test.mjs::PNG and SVG preview exports forward strict frame cropping without changing full-scene export defaults"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/frameThumbnailController.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::thumbnail rename follows always policy and undo/redo without replacing user hooks or unknown settings",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::first rename persists a selected policy and ask allows a different decision on subsequent renames",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::cancelling first-rename policy does not reopen a prompt on unchanged selection or scene updates",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::a rename reverted while its own YAML write settles keeps tracking the same frame",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::a context-menu thumbnail choice establishes identity before the next scene event renames it",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::external YAML changes, blank names and retired views cannot be overwritten by a pending rename"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/frameNavigator.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/frameNavigator.source.test.mjs::frame navigation preserves search and mode, distinguishes unnamed frames and rejects retired owners"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/embedFrame.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/embedFrame.source.test.mjs::frame selection preserves raw paths, clipping, dimensions, titles, padding and escaped table aliases",
+            "node:scripts/testing/embedFrame.source.test.mjs::frame selection edits only the owned occurrence and is one undo step"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/frameSemantics.mjs",
+          "cases": [
+            "native:frames:main:metadata",
+            "native:frames:main:navigation",
+            "native:frames:main:previews",
+            "native:frames:main:controls",
+            "native:frames:main:outer-padding",
+            "native:frames:main:scene-images",
+            "native:frames:popout:metadata",
+            "native:frames:popout:navigation",
+            "native:frames:popout:previews",
+            "native:frames:popout:controls",
+            "native:frames:popout:outer-padding",
+            "native:frames:popout:scene-images",
+            "native:frames:settings-reload",
+            "native:frames:phone:metadata",
+            "native:frames:phone:navigation",
+            "native:frames:phone:previews",
+            "native:frames:phone:controls",
+            "native:frames:phone:outer-padding",
+            "native:frames:phone:scene-images",
+            "native:frames:tablet:metadata",
+            "native:frames:tablet:navigation",
+            "native:frames:tablet:previews",
+            "native:frames:tablet:controls",
+            "native:frames:tablet:outer-padding",
+            "native:frames:tablet:scene-images"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingPreviewLink.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingPreviewLink.source.test.mjs::thumbnail and whole-scene padding remain independent of frame selection and anchoring",
+            "node:scripts/testing/drawingPreviewLink.source.test.mjs::preview changes preserve raw encoding, padding, other aliases and the shared master-map link",
+            "node:scripts/testing/drawingPreviewLink.source.test.mjs::outer thumbnail padding enlarges the viewport while retaining the original frame clip"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingImagePreview.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::only this image gets a new persisted link and uses real external-update geometry; undo retains the original reference",
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::apply to all copies changes only edited fields, preserving distinct views, anchoring and each image center",
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::100% anchoring follows rendered intrinsic dimensions and remains in the link",
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::cancel, stale scene changes and retired views do not register partial links or write a scene"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingPreviewLoader.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingPreviewLoader.source.test.mjs::embedded drawing loader recognizes padded default and whole-scene links while retaining 100%",
+            "node:scripts/testing/drawingPreviewLoader.source.test.mjs::an ordinary Markdown block named as-image keeps its section-transclusion behavior"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingPadding.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingPadding.source.test.mjs::area range covers off-center scene edges beyond 2000 and ignores deleted elements",
+            "node:scripts/testing/drawingPadding.source.test.mjs::padding geometry reads plain, compressed and legacy saved scenes without resolving embeds"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:embed-toolbar:main",
+            "native:latex-cross-drawing-paste",
+            "native:latex-ink"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/obsidianCompatibility.mjs",
+          "cases": [
+            "native:obsidian-more-options"
           ]
         }
       ],
@@ -168,6 +378,15 @@
         }
       ],
       "tests": [
+        {
+          "repository": "fork",
+          "layer": "browser",
+          "path": "tests/obsidian/browser/editorLayouts.mjs",
+          "cases": [
+            "fork-browser:production:editor-layouts-main-and-popout",
+            "fork-browser:development:editor-layouts-main-and-popout"
+          ]
+        },
         {
           "layer": "source",
           "path": "scripts/testing/sceneFiles.source.test.mjs",
@@ -208,6 +427,63 @@
             "native:behavior:phone:ea-hooks-targeting-invalid",
             "native:behavior:tablet:cli-atomic-targeted-edit",
             "native:behavior:tablet:ea-hooks-targeting-invalid"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/embedReliability.mjs",
+          "cases": [
+            "native:embed-reliability:main:aliases",
+            "native:embed-reliability:main:save-as",
+            "native:embed-reliability:popout:aliases",
+            "native:embed-reliability:popout:save-as",
+            "native:embed-reliability:main:insert-file-routes",
+            "native:embed-reliability:popout:insert-file-routes"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/fileAliases.test.mjs",
+          "cases": [
+            "node:scripts/testing/fileAliases.test.mjs::unsupported alias metadata cannot hide mixed vault files or mutate YAML values",
+            "node:scripts/testing/fileAliases.test.mjs::string aliases remain whole and valid list members remain searchable after reopening"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/textSaveShortcut.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/textSaveShortcut.source.test.mjs::focused canvas and text editor block Ctrl/Cmd+Shift+S without submitting or saving",
+            "node:scripts/testing/textSaveShortcut.source.test.mjs::Save As guard leaves other shortcuts, other documents, unfocused views and embedded notes alone"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/penToggleShortcut.test.mjs",
+          "cases": [
+            "P toggles freedraw to selection only for the owning canvas and ignores repeats"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/embedBridge.source.test.mjs",
+          "cases": [
+            "table embeds with internal-embed wrappers: invalid render generations cannot remount controls or starve the renderer debounce",
+            "table embeds with internal-embed wrappers: drawing Markdown self-embeds retain controls and the same lifecycle guards"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/legacyConversion.test.mjs",
+          "cases": [
+            "node:scripts/testing/legacyConversion.test.mjs::legacy export shortens long text IDs without changing literal text, links, or attachment data"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:legacy-drawing-conversion:embedded"
           ]
         }
       ],
@@ -374,6 +650,31 @@
             "node:scripts/testing/host/nativeKeyboard.test.mjs::macOS native editing shortcuts carry browser commands while preserving trusted key parameters",
             "node:scripts/testing/host/nativeKeyboard.test.mjs::native keyboard transport preserves releases, app shortcuts, other platforms and explicit commands"
           ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/embedReliability.mjs",
+          "cases": [
+            "native:embed-reliability:main:svg",
+            "native:embed-reliability:popout:svg"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/svgVaultLinks.test.mjs",
+          "cases": [
+            "node:scripts/testing/svgVaultLinks.test.mjs::vault SVG honors internal links=true without changing the source scene",
+            "node:scripts/testing/svgVaultLinks.test.mjs::vault SVG honors internal links=false without changing the source scene",
+            "node:scripts/testing/svgVaultLinks.test.mjs::clipboard SVG honors internal links=true without changing the source scene",
+            "node:scripts/testing/svgVaultLinks.test.mjs::clipboard SVG honors internal links=false without changing the source scene"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:drawing-svg-autolink-escaping"
+          ]
         }
       ],
       "fixtures": [
@@ -410,8 +711,56 @@
           "symbol": "export class DrawingEmbedControls"
         },
         {
+          "path": "src/shared/ExcalidrawAutomate.ts",
+          "symbol": "async renderMarkdownDrawingEmbed"
+        },
+        {
           "path": "src/shared/Dialogs/DrawingEmbedPreviewModal.ts",
           "symbol": "export class DrawingEmbedPreviewModal"
+        },
+        {
+          "path": "src/core/managers/DrawingEmbedPaddingControl.ts",
+          "symbol": "DrawingEmbedPaddingControl"
+        },
+        {
+          "path": "src/utils/frameMetadata.ts",
+          "symbol": "export function syncFrameAnchors"
+        },
+        {
+          "path": "src/view/managers/FrameThumbnailController.ts",
+          "symbol": "export class FrameThumbnailController"
+        },
+        {
+          "path": "src/shared/Dialogs/FrameNavigator.ts",
+          "symbol": "export class FrameNavigator"
+        },
+        {
+          "path": "src/core/editor/embedFrame.ts",
+          "symbol": "export function rewriteEmbedFrame"
+        },
+        {
+          "path": "src/view/managers/DrawingImagePreviewController.ts",
+          "symbol": "export class DrawingImagePreviewController"
+        },
+        {
+          "path": "src/shared/Dialogs/DrawingImagePreviewPopover.ts",
+          "symbol": "export class DrawingImagePreviewPopover"
+        },
+        {
+          "path": "src/utils/drawingPreviewLink.ts",
+          "symbol": "export function rewriteDrawingPreviewLink"
+        },
+        {
+          "path": "src/utils/thumbnailPadding.ts",
+          "symbol": "export function getThumbnailPaddingConfig"
+        },
+        {
+          "path": "src/utils/drawingPadding.ts",
+          "symbol": "export function getDrawingPaddingMax"
+        },
+        {
+          "path": "src/utils/drawingPreviewScene.ts",
+          "symbol": "export async function readDrawingPreviewElements"
         }
       ],
       "tests": [
@@ -425,12 +774,17 @@
         {
           "layer": "native",
           "path": "scripts/testing/host/workflowBundle.mjs",
-          "cases": ["native:workflow-markdown-extraction-3009"]
+          "cases": [
+            "native:workflow-markdown-extraction-3009"
+          ]
         },
         {
           "layer": "native",
           "path": "scripts/testing/host/codeCards.mjs",
-          "cases": ["native:workflow-code-card-2894:main", "native:workflow-code-card-2894:popout"]
+          "cases": [
+            "native:workflow-code-card-2894:main",
+            "native:workflow-code-card-2894:popout"
+          ]
         },
         {
           "layer": "source",
@@ -591,10 +945,21 @@
           "layer": "source",
           "path": "scripts/testing/markdownEmbeds.test.mjs",
           "cases": [
+            "node:scripts/testing/markdownEmbeds.test.mjs::drawing embed ignores a canceled touch and still opens on a stationary hold",
             "node:scripts/testing/markdownEmbeds.test.mjs::PDF postprocessing claims drawing images before native embed discovery",
             "node:scripts/testing/markdownEmbeds.test.mjs::synchronous embed ownership preserves native text and hybrid Markdown",
             "node:scripts/testing/markdownEmbeds.test.mjs::plugin unload releases Reading controls and context cleanup removes owners from its registry",
-            "node:scripts/testing/markdownEmbeds.test.mjs::Reading export finishing after plugin unload is discarded without mounting controls"
+            "node:scripts/testing/markdownEmbeds.test.mjs::Reading export finishing after plugin unload is discarded without mounting controls",
+            "node:scripts/testing/markdownEmbeds.test.mjs::#3040 Live Preview uses the rendered drawing identity for a host-relative embed",
+            "node:scripts/testing/markdownEmbeds.test.mjs::#3039 a claimed Reading section renders while detached and survives later attachment",
+            "node:scripts/testing/markdownEmbeds.test.mjs::Reading callbacks deduplicate deferred renders and retire controls when the image is replaced",
+            "node:scripts/testing/markdownEmbeds.test.mjs::Reading context retirement cancels queued and in-flight detached images",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG inline images are created in their owning document",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG preview images are created in their owning document",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG fullscreen routing opens the displayed raster without starting the high-resolution exporter",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG detail upgrade forces a fresh raster and abort immediately terminates its loader",
+            "node:scripts/testing/markdownEmbeds.test.mjs::adopted PNG images retain fast fullscreen detail and disposal when their owning-window instanceof check fails",
+            "node:scripts/testing/markdownEmbeds.test.mjs::EA Markdown drawing export scopes asset approval, link mapping, cancellation and cleanup to a call"
           ]
         },
         {
@@ -616,6 +981,9 @@
           "path": "scripts/testing/embedPreview.source.test.mjs",
           "cases": [
             "node:scripts/testing/embedPreview.source.test.mjs::closing during fullscreen export cancels ownership and discards only the late private payload",
+            "node:scripts/testing/embedPreview.source.test.mjs::progressive PNG detail swaps only after decode and preserves live zoom pan and pointer capture",
+            "node:scripts/testing/embedPreview.source.test.mjs::closing progressive PNG cancels frames exports and decoding and releases late private images",
+            "node:scripts/testing/embedPreview.source.test.mjs::failed PNG detail export keeps the initial preview and hidden-window fallback settles",
             "node:scripts/testing/embedPreview.source.test.mjs::preview pencil and modifier clicks preserve modifiers and close before opening the drawing",
             "node:scripts/testing/embedPreview.source.test.mjs::dragging a viewport preview restores movable bounds and releases its pointer ownership"
           ]
@@ -684,8 +1052,240 @@
           "path": "scripts/testing/embedControls.source.test.mjs",
           "cases": [
             "node:scripts/testing/embedControls.source.test.mjs::resize previews proportionally without writing, then commits once on the owned pointer release",
-        "node:scripts/testing/embedControls.source.test.mjs::toolbar compatibility events cannot activate the surrounding native table cell",
-            "node:scripts/testing/embedControls.source.test.mjs::Escape, lost capture, stale source and visual replacement cancel without stale writes"
+            "node:scripts/testing/embedControls.source.test.mjs::toolbar compatibility events cannot activate the surrounding native table cell",
+            "node:scripts/testing/embedControls.source.test.mjs::Escape, lost capture, stale source and visual replacement cancel without stale writes",
+            "node:scripts/testing/embedControls.source.test.mjs::hiding embed actions closes toolbar sessions and leaves the existing resize control writable"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/embedPadding.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/embedPadding.source.test.mjs::padding edits preserve wiki, Markdown, encoded paths, titles, aliases and escaped table delimiters",
+            "node:scripts/testing/embedPadding.source.test.mjs::padding changes only the owned repeated occurrence in one undo step and preserves target guards",
+            "node:scripts/testing/embedPadding.source.test.mjs::padding never writes through a stale source, owner or physical table-cell range",
+            "node:scripts/testing/embedPadding.source.test.mjs::padding previews debounce without writing; closing commits exactly once and releases fresh payloads",
+            "node:scripts/testing/embedPadding.source.test.mjs::newer padding previews win; late exports after Escape, unload or stale source are discarded",
+            "node:scripts/testing/embedPadding.source.test.mjs::padding wheel, outside close and default reset use the configured gesture without duplicate writes",
+            "node:scripts/testing/embedPadding.source.test.mjs::padding row aligns beneath the whole toolbar, stays onscreen, and exposes disclosure state",
+            "node:scripts/testing/embedPadding.source.test.mjs::area limits load once before the gesture and stay fixed across value digit changes",
+            "node:scripts/testing/embedPadding.source.test.mjs::opening a capped padding control preserves larger saved values until edited"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/markdownEmbeds.test.mjs",
+          "cases": [
+            "node:scripts/testing/markdownEmbeds.test.mjs::#3040 Live Preview uses the rendered drawing identity for a host-relative embed",
+            "node:scripts/testing/markdownEmbeds.test.mjs::#3039 a claimed Reading section renders while detached and survives later attachment",
+            "node:scripts/testing/markdownEmbeds.test.mjs::Reading callbacks deduplicate deferred renders and retire controls when the image is replaced",
+            "node:scripts/testing/markdownEmbeds.test.mjs::Reading context retirement cancels queued and in-flight detached images",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG inline images are created in their owning document",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG preview images are created in their owning document",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG fullscreen routing opens the displayed raster without starting the high-resolution exporter",
+            "node:scripts/testing/markdownEmbeds.test.mjs::PNG detail upgrade forces a fresh raster and abort immediately terminates its loader",
+            "node:scripts/testing/markdownEmbeds.test.mjs::adopted PNG images retain fast fullscreen detail and disposal when their owning-window instanceof check fails"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/pngEmbedLifetime.test.mjs",
+          "cases": [
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::concurrent cold PNG renders retain independent URLs until their images retire",
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::warm PNG cache hits have independent URLs and discarding one preserves its sibling",
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::uncached PNG payloads release on discard or decode failure without populating the cache",
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::discarding a pending PNG after cache shutdown still releases its URL and listeners",
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::loaded PNG URLs remain readable for independent pixel consumers",
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::plugin retirement revokes PNG URLs and a stale disposer preserves its replacement",
+            "node:scripts/testing/pngEmbedLifetime.test.mjs::fullscreen PNG copies reuse displayed pixels without another export and own independent URLs"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/embedRegressions.mjs",
+          "cases": [
+            "native:embed-regressions:main:relative",
+            "native:embed-regressions:main:detached",
+            "native:embed-regressions:main:padding",
+            "native:embed-regressions:popout:relative",
+            "native:embed-regressions:popout:detached",
+            "native:embed-regressions:popout:padding",
+            "native:embed-regressions:main:arrow-area",
+            "native:embed-regressions:popout:arrow-area",
+            "native:embed-regressions:main:area-viewport",
+            "native:embed-regressions:popout:area-viewport",
+            "native:embed-regressions:main:markdown-height",
+            "native:embed-regressions:popout:markdown-height",
+            "native:embed-regressions:main:markdown-paste",
+            "native:embed-regressions:popout:markdown-paste",
+            "native:embed-regressions:main:local-font",
+            "native:embed-regressions:popout:local-font"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/frameMetadata.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/frameMetadata.source.test.mjs::frame anchors include actual regular and marker names, preserving order and punctuation",
+            "node:scripts/testing/frameMetadata.source.test.mjs::frame metadata replaces only its own multiline property and leaves invalid YAML untouched",
+            "node:scripts/testing/frameMetadata.source.test.mjs::thumbnail YAML uses exact unique names and supports manual edits, commas and suffixes"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/framePreview.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/framePreview.source.test.mjs::default thumbnails resolve exact YAML names while explicit whole/frame and ordinary exports retain precedence",
+            "node:scripts/testing/framePreview.source.test.mjs::missing, ambiguous and invalid thumbnails fall back to the complete scene",
+            "node:scripts/testing/framePreview.source.test.mjs::PNG and SVG preview exports forward strict frame cropping without changing full-scene export defaults"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/frameThumbnailController.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::thumbnail rename follows always policy and undo/redo without replacing user hooks or unknown settings",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::first rename persists a selected policy and ask allows a different decision on subsequent renames",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::cancelling first-rename policy does not reopen a prompt on unchanged selection or scene updates",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::a rename reverted while its own YAML write settles keeps tracking the same frame",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::a context-menu thumbnail choice establishes identity before the next scene event renames it",
+            "node:scripts/testing/frameThumbnailController.source.test.mjs::external YAML changes, blank names and retired views cannot be overwritten by a pending rename"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/frameNavigator.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/frameNavigator.source.test.mjs::frame navigation preserves search and mode, distinguishes unnamed frames and rejects retired owners"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/embedFrame.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/embedFrame.source.test.mjs::frame selection preserves raw paths, clipping, dimensions, titles, padding and escaped table aliases",
+            "node:scripts/testing/embedFrame.source.test.mjs::frame selection edits only the owned occurrence and is one undo step"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/frameSemantics.mjs",
+          "cases": [
+            "native:frames:main:metadata",
+            "native:frames:main:navigation",
+            "native:frames:main:previews",
+            "native:frames:main:controls",
+            "native:frames:main:outer-padding",
+            "native:frames:main:scene-images",
+            "native:frames:popout:metadata",
+            "native:frames:popout:navigation",
+            "native:frames:popout:previews",
+            "native:frames:popout:controls",
+            "native:frames:popout:outer-padding",
+            "native:frames:popout:scene-images",
+            "native:frames:settings-reload",
+            "native:frames:phone:metadata",
+            "native:frames:phone:navigation",
+            "native:frames:phone:previews",
+            "native:frames:phone:controls",
+            "native:frames:phone:outer-padding",
+            "native:frames:phone:scene-images",
+            "native:frames:tablet:metadata",
+            "native:frames:tablet:navigation",
+            "native:frames:tablet:previews",
+            "native:frames:tablet:controls",
+            "native:frames:tablet:outer-padding",
+            "native:frames:tablet:scene-images"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingPreviewLink.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingPreviewLink.source.test.mjs::thumbnail and whole-scene padding remain independent of frame selection and anchoring",
+            "node:scripts/testing/drawingPreviewLink.source.test.mjs::preview changes preserve raw encoding, padding, other aliases and the shared master-map link",
+            "node:scripts/testing/drawingPreviewLink.source.test.mjs::outer thumbnail padding enlarges the viewport while retaining the original frame clip"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingImagePreview.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::only this image gets a new persisted link and uses real external-update geometry; undo retains the original reference",
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::apply to all copies changes only edited fields, preserving distinct views, anchoring and each image center",
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::100% anchoring follows rendered intrinsic dimensions and remains in the link",
+            "node:scripts/testing/drawingImagePreview.source.test.mjs::cancel, stale scene changes and retired views do not register partial links or write a scene"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingPreviewLoader.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingPreviewLoader.source.test.mjs::embedded drawing loader recognizes padded default and whole-scene links while retaining 100%",
+            "node:scripts/testing/drawingPreviewLoader.source.test.mjs::an ordinary Markdown block named as-image keeps its section-transclusion behavior"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingPadding.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/drawingPadding.source.test.mjs::area range covers off-center scene edges beyond 2000 and ignores deleted elements",
+            "node:scripts/testing/drawingPadding.source.test.mjs::padding geometry reads plain, compressed and legacy saved scenes without resolving embeds"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/embedReliability.mjs",
+          "cases": [
+            "native:embed-reliability:main:headings",
+            "native:embed-reliability:main:nbsp",
+            "native:embed-reliability:popout:headings",
+            "native:embed-reliability:popout:nbsp",
+            "native:embed-reliability:main:insert-file-routes",
+            "native:embed-reliability:popout:insert-file-routes"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/markdownHeadingSubpaths.test.mjs",
+          "cases": [
+            "node:scripts/testing/markdownHeadingSubpaths.test.mjs::heading suggestions retain formatted source targets, friendly labels and duplicate order",
+            "node:scripts/testing/markdownHeadingSubpaths.test.mjs::missing or unmatched cache cannot offer a section that Obsidian cannot resolve"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/markdownHeadingTransclusion.test.mjs",
+          "cases": [
+            "node:scripts/testing/markdownHeadingTransclusion.test.mjs::canonical linked-heading image targets retain the heading body and nested sections",
+            "node:scripts/testing/markdownHeadingTransclusion.test.mjs::existing display-label targets, ordinary sections and missing-section fallback stay unchanged"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/aiAndEmbeds.mjs",
+          "cases": [
+            "native:markdown-embed-scroll-3055:main",
+            "native:markdown-embed-scroll-3055:popout"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:embed-toolbar:main",
+            "native:embed-toolbar:phone",
+            "native:embed-toolbar:tablet",
+            "native:embed-live-preview-double-click",
+            "native:latex-cross-drawing-paste",
+            "native:latex-ink"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/latexPaste.source.test.mjs",
+          "cases": [
+            "node:scripts/testing/latexPaste.source.test.mjs::pasting an edited LaTeX equation isolates the conflicting file without changing unaffected IDs"
           ]
         }
       ],
@@ -715,9 +1315,30 @@
         {
           "path": "src/core/settingsDefaults.ts",
           "symbol": "DEFAULT_SETTINGS"
+        },
+        {
+          "path": "src/core/settings/UnifiedFontSettings.ts",
+          "symbol": "export function renderUnifiedFontSettings"
         }
       ],
       "tests": [
+        {
+          "layer": "source",
+          "path": "scripts/testing/fontManagement.test.mjs",
+          "cases": [
+            "node:scripts/testing/fontManagement.test.mjs::Google resolves once per concurrent family and obeys offline, on-demand and cache policy",
+            "node:scripts/testing/fontManagement.test.mjs::system fonts keep device consent separate from picker visibility and load exact faces lazily",
+            "node:scripts/testing/fontManagement.test.mjs::SVGs preserve eligible system font data and use a real family name for unembedded faces"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/embedRegressions.mjs",
+          "cases": [
+            "native:embed-regressions:main:local-font",
+            "native:embed-regressions:popout:local-font"
+          ]
+        },
         {
           "layer": "source",
           "path": "scripts/testing/settings/settingsManagerLifecycle.source.test.mjs",
@@ -730,7 +1351,8 @@
             "node:scripts/testing/settings/settingsManagerLifecycle.source.test.mjs::missing settings with recovery retain the restore-or-defaults choice",
             "node:scripts/testing/settings/settingsManagerLifecycle.source.test.mjs::empty synchronized settings repair disk from live preferences even when the snapshot is unchanged",
             "node:scripts/testing/settings/settingsManagerLifecycle.source.test.mjs::an empty synchronized record during a pending save preserves the latest settings",
-            "node:scripts/testing/settings/settingsManagerLifecycle.source.test.mjs::nonempty settings containing only unknown keys remain valid and preserved"
+            "node:scripts/testing/settings/settingsManagerLifecycle.source.test.mjs::nonempty settings containing only unknown keys remain valid and preserved",
+            "node:scripts/testing/settings/settingsManagerLifecycle.source.test.mjs::unknown font preferences survive a synced load and a local settings save"
           ]
         },
         {
@@ -947,6 +1569,36 @@
             "native:behavior:tablet:settings-live-persistence",
             "native:behavior:tablet:frontmatter-prefixes-theme-scale"
           ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/aiSettingsUI.source.test.mjs",
+          "cases": [
+            "reasoning dropdown filters models, preserves edits across provider changes and blocks invalid saves",
+            "credential source changes remove the synced key and store only the selected reference"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/aiAndEmbeds.mjs",
+          "cases": [
+            "native:ai-settings-preservation:main",
+            "native:ai-settings-preservation:popout"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:embed-toolbar-settings-reload"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/obsidianCompatibility.mjs",
+          "cases": [
+            "native:obsidian-property-registration"
+          ]
         }
       ],
       "fixtures": [
@@ -973,9 +1625,22 @@
         {
           "path": "src/shared/ExcalidrawAutomate.ts",
           "symbol": "export class ExcalidrawAutomate"
+        },
+        {
+          "path": "src/view/managers/flowchartNavigationShortcut.ts",
+          "symbol": "export function isCanvasFlowchartNavigationShortcut"
         }
       ],
       "tests": [
+        {
+          "repository": "fork",
+          "layer": "browser",
+          "path": "tests/obsidian/browser/editorLayouts.mjs",
+          "cases": [
+            "fork-browser:production:editor-layouts-main-and-popout",
+            "fork-browser:development:editor-layouts-main-and-popout"
+          ]
+        },
         {
           "layer": "native",
           "path": "scripts/testing/host/nativeCLI.mjs",
@@ -988,6 +1653,13 @@
           "path": "scripts/testing/host/wheelZoom.mjs",
           "cases": [
             "wheel-zoom-3008"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/host/behaviorDecoding.test.mjs",
+          "cases": [
+            "node:scripts/testing/host/behaviorDecoding.test.mjs::native context-menu hit testing uses the integer point dispatched by Chromium"
           ]
         },
         {
@@ -1012,28 +1684,29 @@
         {
           "repository": "fork",
           "layer": "source",
-          "path": "packages/element/tests/zindex.test.tsx",
+          "path": "packages/excalidraw/tests/element/zindex.test.tsx",
+          "previousPath": "packages/element/tests/zindex.test.tsx",
           "cases": [
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation send back",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation bring forward",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation bring to front",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation send to back",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation duplicating elements should retain zindex integrity",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation duplicating incorrectly interleaved elements (group elements should be together) should still produce reasonable result",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation group-selected duplication should includes deleted elements that weren't selected on account of being deleted",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index manipulation text-container binding should be atomic",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames moving whole frame by one (normalized)",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames moving whole frame by one (DENORMALIZED)",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames moving selected frame children by one (normalized)",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames moving selected frame children by one (DENORMALIZED)",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames moving whole frame to front/end",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames bringing to front / sending to back children of MULTIPLE frames at once moves all of them",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-indexing with frames send to back / bring to front of a grouped frame child (in group-editing mode) must not duplicate elements",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) discontiguous frame children (foreign frame's child interleaved in span)",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) discontiguous group, whole group selected",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) discontiguous group, single member selected in group-editing mode",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) two interleaved groups, both fully selected",
-            "fork-inherited:packages/element/tests/zindex.test.tsx::z-index reordering with inconsistent group-editing state does not duplicate or drop elements when selected elements fall outside the edited group scope"
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation send back",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation bring forward",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation bring to front",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation send to back",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation duplicating elements should retain zindex integrity",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation duplicating incorrectly interleaved elements (group elements should be together) should still produce reasonable result",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation group-selected duplication should includes deleted elements that weren't selected on account of being deleted",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index manipulation text-container binding should be atomic",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames moving whole frame by one (normalized)",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames moving whole frame by one (DENORMALIZED)",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames moving selected frame children by one (normalized)",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames moving selected frame children by one (DENORMALIZED)",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames moving whole frame to front/end",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames bringing to front / sending to back children of MULTIPLE frames at once moves all of them",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-indexing with frames send to back / bring to front of a grouped frame child (in group-editing mode) must not duplicate elements",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) discontiguous frame children (foreign frame's child interleaved in span)",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) discontiguous group, whole group selected",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) discontiguous group, single member selected in group-editing mode",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index reordering with broken contiguity (invariant-violating input) two interleaved groups, both fully selected",
+            "fork-inherited:packages/excalidraw/tests/element/zindex.test.tsx::z-index reordering with inconsistent group-editing state does not duplicate or drop elements when selected elements fall outside the edited group scope"
           ]
         },
         {
@@ -1098,6 +1771,45 @@
             "native:behavior:tablet:command-palette-selection-cancel",
             "native:behavior:tablet:toolbar-context-shortcuts"
           ]
+        },
+        {
+          "repository": "fork",
+          "layer": "browser",
+          "path": "tests/obsidian/browser/flowchartNavigation.mjs",
+          "cases": [
+            "fork-browser:production:flowchart-alt-navigation",
+            "fork-browser:development:flowchart-alt-navigation"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/flowchartNavigationShortcut.test.mjs",
+          "cases": [
+            "node:scripts/testing/flowchartNavigationShortcut.test.mjs::canvas flowchart arrows remain eligible in their owning main/popout documents",
+            "node:scripts/testing/flowchartNavigationShortcut.test.mjs::flowchart scope leaves text fields, property popups and other modifier shortcuts alone",
+            "node:scripts/testing/flowchartNavigationShortcut.test.mjs::flowchart scope requires one live selection and a ready editable canvas"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:secondary-context-menu:main",
+            "native:secondary-context-menu:phone",
+            "native:secondary-context-menu:tablet",
+            "native:mobile-active-leaf-open-as-drawing",
+            "native:mobile-active-leaf-restore:drawing",
+            "native:mobile-active-leaf-restore:markdown",
+            "native:mobile-active-leaf-reload:drawing",
+            "native:mobile-active-leaf-reload:markdown"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/obsidianCompatibility.mjs",
+          "cases": [
+            "native:obsidian-more-options"
+          ]
         }
       ],
       "fixtures": [],
@@ -1122,9 +1834,65 @@
         {
           "path": "src/view/sidepanel/Sidepanel.ts",
           "symbol": "export class ExcalidrawSidepanelView"
+        },
+        {
+          "path": "src/view/sidepanel/VisualResourcePanel.ts",
+          "symbol": "export class VisualResourcePanel"
+        },
+        {
+          "path": "src/view/components/menu/ActionButton.tsx",
+          "symbol": "export class ActionButton"
         }
       ],
       "tests": [
+        {
+          "layer": "source",
+          "path": "scripts/testing/visualResources.source.test.mjs",
+          "cases": [
+            "visual discovery combines AND rules, OR groups and independent catch-all",
+            "frame keywords surface only the parent and provider identities remain independent",
+            "collections replay edits on the latest file and retain memberships through moves",
+            "stencil moves keep empty files and can resume after source cleanup fails",
+            "framework catalog is local-first and coalesces checks for 24 hours"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/visualResources.mjs",
+          "cases": [
+            "native:visual-resources:palette-and-insertion",
+            "native:visual-resources:panel-controls",
+            "native:visual-resources:stencils",
+            "native:visual-resources:svg-strokes-and-curation",
+            "native:visual-resources:document-targets-and-preview-budget",
+            "native:visual-resources:popout-drop",
+            "native:visual-resources:framework-picker",
+            "native:visual-resources:reload"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/sidepanel.source.test.mjs",
+          "cases": [
+            "sidepanel defaults to the sidebar and opts into desktop popouts",
+            "mobile sidepanels ignore the synchronized desktop popout preference",
+            "reopening reuses sidepanel tabs and silent creation does not reveal the leaf",
+            "changing placement defers the popout and docks without revealing the sidebar",
+            "a deferred sidebar leaf loads quietly before its queued popout",
+            "applying sidepanel placement on mobile or without a panel creates no leaves"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/sidepanelPopout.mjs",
+          "cases": [
+            "native:sidepanel:sidebar-default",
+            "native:sidepanel:popout-reuse",
+            "native:sidepanel:settings-reload",
+            "native:sidepanel:markdown-popout-focus",
+            "native:sidepanel:location-setting-change"
+          ]
+        },
         {
           "layer": "native",
           "path": "scripts/testing/host/workflowFixes.mjs",
@@ -1136,7 +1904,8 @@
           "layer": "native",
           "path": "scripts/testing/host/workflowBundle.mjs",
           "cases": [
-            "native:workflow-zen-controls-3000"
+            "native:workflow-zen-controls-3000",
+            "native:upstream-minimap-483"
           ]
         },
         {
@@ -1156,6 +1925,78 @@
             "closing the sidepanel cancels its restore yield without executing another script",
             "a current conversion finishes after its main-window fallback and saves the converted section",
             "Markdown embed debounce follows a live render context into another window"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/drawingCreationUI.test.mjs",
+          "cases": [
+            "creation actions default to visible, respect independent opt-outs and release their listeners"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issue3052.mjs",
+          "cases": [
+            "native:creation-actions-3047:main",
+            "native:pen-toggle-3044:main",
+            "native:youtube-fullscreen-3048:main",
+            "native:extras-unavailable-3051:main",
+            "native:creation-actions-3047:popout",
+            "native:pen-toggle-3044:popout",
+            "native:youtube-fullscreen-3048:popout",
+            "native:extras-unavailable-3051:popout",
+            "native:png-embed-window-migration:main"
+          ]
+        },
+        {
+          "layer": "browser",
+          "repository": "fork",
+          "path": "tests/obsidian/browser/youtubeFullscreen.mjs",
+          "cases": [
+            "fork-browser:production:youtube-fullscreen",
+            "fork-browser:development:youtube-fullscreen"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/markdownEmbeds.test.mjs",
+          "cases": [
+            "node:scripts/testing/markdownEmbeds.test.mjs::the tools button cancels a moving touch, preserves tap and keyboard activation, and pins once on hold"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/touchWorkflows.mjs",
+          "cases": [
+            "native:touch-tools-scroll:phone-portrait-light",
+            "native:touch-embed-scroll:phone-portrait-light",
+            "native:markdown-image-first-hotkey-3081:phone-portrait-light",
+            "native:touch-tools-scroll:phone-landscape-light",
+            "native:touch-embed-scroll:phone-landscape-light",
+            "native:markdown-image-first-hotkey-3081:phone-landscape-light",
+            "native:touch-tools-scroll:tablet-portrait-full-light",
+            "native:touch-embed-scroll:tablet-portrait-full-light",
+            "native:markdown-image-first-hotkey-3081:tablet-portrait-full-light",
+            "native:touch-tools-scroll:tablet-landscape-full-light",
+            "native:touch-embed-scroll:tablet-landscape-full-light",
+            "native:markdown-image-first-hotkey-3081:tablet-landscape-full-light",
+            "native:pinch-between-drawings-3025:tablet-portrait-full-light",
+            "native:pinch-between-drawings-3025:tablet-landscape-full-light"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/issueRegressions.mjs",
+          "cases": [
+            "native:tray-vertical-panes"
+          ]
+        },
+        {
+          "layer": "native",
+          "path": "scripts/testing/host/obsidianCompatibility.mjs",
+          "cases": [
+            "native:color-picker-owner-document"
           ]
         }
       ],
@@ -1205,6 +2046,15 @@
       ],
       "tests": [
         {
+          "repository": "fork",
+          "layer": "browser",
+          "path": "tests/obsidian/browser/editorLayouts.mjs",
+          "cases": [
+            "fork-browser:production:editor-layouts-main-and-popout",
+            "fork-browser:development:editor-layouts-main-and-popout"
+          ]
+        },
+        {
           "layer": "source",
           "path": "scripts/testing/svg.source.test.mjs",
           "cases": [
@@ -1219,7 +2069,9 @@
           "cases": [
             "node:scripts/testing/svgImport.test.mjs::unsupported SVG colors use the SVG current color without aborting other geometry",
             "node:scripts/testing/svgImport.test.mjs::unsupported current colors fall back to black while explicit none and zero alpha stay transparent",
-            "node:scripts/testing/svgImport.test.mjs::unsupported paint servers honor an explicit SVG fallback without fetching resources"
+            "node:scripts/testing/svgImport.test.mjs::unsupported paint servers honor an explicit SVG fallback without fetching resources",
+            "node:scripts/testing/svgImport.test.mjs::attached Mermaid mindmap retains local variable colors, alpha and labels",
+            "node:scripts/testing/svgImport.test.mjs::cyclic and missing SVG variables use their call-site fallback or inherited presentation"
           ]
         },
         {
@@ -1511,7 +2363,14 @@
           "path": "scripts/testing/cli.test.mjs",
           "cases": [
             "node:scripts/testing/cli.test.mjs::registration validates minimum API, optional method and desktop without bumping the baseline",
-            "node:scripts/testing/cli.test.mjs::icon discovery is read-only, bounded and snapshot-paginated"
+            "node:scripts/testing/cli.test.mjs::icon discovery is read-only, bounded and snapshot-paginated",
+            "node:scripts/testing/cli.test.mjs::polygon skeletons and updates support dense bounded line contours without accepting foreign fields",
+            "node:scripts/testing/cli.test.mjs::selection packets capture exact targets and bound labels independently of later selection",
+            "node:scripts/testing/cli.test.mjs::drawing image insertion keeps links and anchor options while refusing ordinary Markdown and source races",
+            "node:scripts/testing/cli.test.mjs::status reports optional services without activating Extras or starting Builder",
+            "node:scripts/testing/cli.test.mjs::CLI Mermaid dependency refusal preserves prior script uncertainty and clears invocation context",
+            "node:scripts/testing/cli.test.mjs::CLI script JSON return failures remain recoverable without repeating already executed work",
+            "node:scripts/testing/cli.test.mjs::addMermaid rejects unavailable CLI dependencies before the interactive converter while manual calls retain it"
           ]
         },
         {
@@ -1583,6 +2442,38 @@
             "template folder scanning includes descendants and excludes similarly prefixed sibling folders",
             "relocated creation updates only the clicked link, preserving aliases and other links, and retires its workbench"
           ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/aiRequests.source.test.mjs",
+          "cases": [
+            "OpenAI text and multimodal requests inherit configured reasoning and use completion token limits",
+            "all provider text pipelines normalize responses without OpenAI reasoning fields leaking",
+            "current image providers generate and edit through their actual payload and response adapters"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/strokeConversion.test.mjs",
+          "cases": [
+            "node:scripts/testing/strokeConversion.test.mjs::line to free-draw retains world placement, identity and metadata for rotated strokes",
+            "node:scripts/testing/strokeConversion.test.mjs::rounded line conversion samples the actual spline within tolerance instead of retagging control points",
+            "node:scripts/testing/strokeConversion.test.mjs::free-draw to line simplifies centerlines and explicitly removes custom pen and pressure semantics",
+            "node:scripts/testing/strokeConversion.test.mjs::custom free-draw tips/pressure configuration is copied without modifying caller settings",
+            "node:scripts/testing/strokeConversion.test.mjs::conversion preserves closed fills and rejects unsupported relationships or budgets atomically",
+            "node:scripts/testing/strokeConversion.test.mjs::concatenation chooses endpoint order, retains sharp corners and publishes no intermediate changes",
+            "node:scripts/testing/strokeConversion.test.mjs::concatenation refuses disconnected, conflicting and closed inputs without deleting any source",
+            "node:scripts/testing/strokeConversion.test.mjs::concatenation samples spline sections and normalizes rotation before endpoint matching"
+          ]
+        },
+        {
+          "layer": "source",
+          "path": "scripts/testing/host/nativeCLITransport.test.mjs",
+          "cases": [
+            "node:scripts/testing/host/nativeCLITransport.test.mjs::native stdout timeout recovers only the exact settled receipt without replaying a write",
+            "node:scripts/testing/host/nativeCLITransport.test.mjs::pending, unknown and mismatched native receipts retain the original transport failure",
+            "node:scripts/testing/host/nativeCLITransport.test.mjs::native operation failures and unrelated transport errors are never converted into success"
+          ]
         }
       ],
       "fixtures": [],
@@ -1628,7 +2519,8 @@
           "layer": "native",
           "path": "scripts/testing/host/extrasServices.mjs",
           "cases": [
-            "native:extras-mathjax-gateway"
+            "native:extras-mathjax-gateway",
+            "native:extras-mermaid-gateway"
           ]
         },
         {
@@ -2589,6 +3481,11 @@
             "P07"
           ],
           "assertions": [
+            "desktop Alt/Option+Arrow changes flowchart selection in full, tray and compact modes",
+            "desktop canvas navigation overrides conflicting core hotkeys while Markdown line movement and scope cleanup remain intact",
+            "desktop color-picker shortcuts recolor selected text in its owning window",
+            "floating tools panel header and body edges align",
+            "tools panel collapses and expands through trusted input",
             "trusted toolbar and context menu",
             "keyboard shortcut and cancellation",
             "scene state and on-disk save"

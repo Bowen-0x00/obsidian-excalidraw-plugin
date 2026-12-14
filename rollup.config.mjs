@@ -15,6 +15,7 @@ import json from '@rollup/plugin-json';
 import { parseEnv } from 'node:util';
 import { buildReactRuntime } from './scripts/buildReactRuntime.mjs';
 import { getYmjrComponentRoot } from "./scripts/ymjrComponent.mjs"; //ymjr
+import { chromaParserOnly } from './scripts/chromaParser.mjs';
 
 function compressDeflateBase64(code) {
   //ymjr -- memLevel 6 packs this mixed code/font payload more tightly than zlib's default 8.
@@ -324,6 +325,7 @@ const BASE_CONFIG = {
 
 
 const getRollupPlugins = (tsconfig, ...plugins) => [
+  chromaParserOnly(),
   typescript(tsconfig), //ymjr -- tsconfig already targets the exact pinned sibling declarations.
   json(),
   replace({

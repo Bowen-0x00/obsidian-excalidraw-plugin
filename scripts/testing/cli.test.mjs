@@ -7,6 +7,7 @@ import { transpileModule, ModuleKind, createSourceFile, ScriptTarget, SyntaxKind
 
 function harness({ supported = true, desktop = true, native = true } = {}) {
   const cache = new Map(), registrations = new Map(), versionChecks = []; let nextId = 0;
+  const window = {};
   class View {}
   class File { constructor(path) { this.path = path; this.extension = path.split('.').at(-1); this.stat = { size: 1 }; } }
   const files = [new File('a.excalidraw.md'), new File('Drawings/b.excalidraw.md')];
@@ -15,6 +16,7 @@ function harness({ supported = true, desktop = true, native = true } = {}) {
     app: { vault: { getName: () => 'Test', getFileByPath: path => files.find(file => file.path === path), getFiles: () => files,
       read: async file => file.content ?? '{}' }, workspace: { getLeavesOfType: () => [] } },
     isExcalidrawFile: file => file.path.endsWith('.excalidraw.md'), getCLIRuntime: () => ({ convertToExcalidrawElements() {} }),
+    extrasGateway: { getStatus: () => ({ installed: false, enabled: false, pluginVersion: null, components: {} }) },
     ...(native ? { registerCliHandler: (name, desc, flags, fn) => { assert.ok(desc); assert.ok(flags); registrations.set(name, fn); } } : {}),
   };
   const mocks = {
@@ -32,20 +34,147 @@ function harness({ supported = true, desktop = true, native = true } = {}) {
     if (cache.has(file)) return cache.get(file).exports;
     const module = { exports: {} }; cache.set(file, module);
     const compiled = transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ModuleKind.CommonJS, target: 9 } }).outputText;
-    new Function('require', 'exports', 'module', compiled)(specifier => load(specifier, resolve(file, '..')), module.exports, module);
+    new Function('require', 'exports', 'module', 'window', compiled)(specifier => load(specifier, resolve(file, '..')), module.exports, module, window);
     return module.exports;
   }
   const protocol = load('src/core/cli/cliProtocol');
   const { ExcalidrawCLI } = load('src/core/managers/ExcalidrawCLI');
-  return { manager: new ExcalidrawCLI(plugin), protocol, icons: load('src/core/cli/cliIcons'), elements: load('src/core/cli/cliElements'), apply: load('src/core/cli/cliApply'), exporting: load('src/core/cli/cliExport'), images: load('src/core/cli/cliImages'), dimensions: load('src/core/cli/cliImageDimensions'), dependencies: load('src/core/cli/cliDependencies'), customData: load('src/utils/elementCustomDataUtils'), plugin, registrations, versionChecks, files, View, mocks };
+  return { manager: new ExcalidrawCLI(plugin), protocol, scriptContext: load('src/core/cli/cliScriptContext'), window, icons: load('src/core/cli/cliIcons'), elements: load('src/core/cli/cliElements'), apply: load('src/core/cli/cliApply'), exporting: load('src/core/cli/cliExport'), images: load('src/core/cli/cliImages'), dimensions: load('src/core/cli/cliImageDimensions'), dependencies: load('src/core/cli/cliDependencies'), customData: load('src/utils/elementCustomDataUtils'), plugin, registrations, versionChecks, files, View, mocks };
 }
 const request = (command, values = {}) => ({ apiVersion: 1, command, ...values });
+
+test('status reports optional services without activating Extras or starting Builder', async () => {
+  const h = harness();
+  assert.deepEqual((await h.manager.execute(request('status'))).data.mindMapBuilder, { available: false, ready: false });
+  h.window.MindMapBuilderAPI = { ready: () => true, setView: () => assert.fail('status retargeted Builder') };
+  const extras = { components: { mermaid: { version: '3.0.0', compatible: false, active: true } } };
+  h.plugin.extrasGateway.getStatus = () => extras;
+  const result = await h.manager.execute(request('status'));
+  assert.equal(result.ok, true); assert.equal(result.data.ready, true);
+  assert.deepEqual(result.data.extras, extras);
+  assert.deepEqual(result.data.mindMapBuilder, { available: true, ready: true });
+  assert.equal(result.mutation, 'not-applied');
+  h.window.MindMapBuilderAPI.ready = () => { throw Error('retired script'); };
+  assert.deepEqual((await h.manager.execute(request('status'))).data.mindMapBuilder, { available: true, ready: false });
+  h.plugin.isReady = false; delete h.plugin.extrasGateway;
+  const startup = await h.manager.execute(request('status'));
+  assert.equal(startup.ok, true); assert.equal(startup.data.ready, false); assert.equal(startup.data.extras, null);
+});
+
+test('CLI Mermaid dependency refusal preserves prior script uncertainty and clears invocation context', async () => {
+  const h = harness(), ea = { destroy() {} };
+  const file = h.files[0]; file.content = 'await ea.addMermaid(utils.input);';
+  h.plugin.ea = { getAPI: () => ea };
+  h.plugin.scriptEngine = { executeScriptFileForCLI: async (file, view, actualEA, input, lib, source, check) => {
+    check(); assert.equal(h.scriptContext.isCLIScript(actualEA), true);
+    throw new h.protocol.CLIError('DEPENDENCY_UNAVAILABLE', 'Mermaid 3.6.0 required', undefined, 'Update Extras');
+  } };
+  const result = await h.manager.execute(request('script', { script: file.path, trusted: true, requestId: 'missing-mermaid' }));
+  assert.equal(result.error.code, 'DEPENDENCY_UNAVAILABLE');
+  assert.equal(result.error.recovery, 'Update Extras');
+  assert.equal(result.mutation, 'unknown'); assert.equal(result.persistence, 'unknown');
+  assert.equal(h.scriptContext.isCLIScript(ea), false);
+});
+
+test('CLI script JSON return failures remain recoverable without repeating already executed work', async () => {
+  const h = harness(), file = h.files[0]; file.content = 'return an API result;';
+  h.plugin.ea = { getAPI: () => ({ destroy() {} }) };
+  let executions = 0;
+  h.plugin.scriptEngine = { executeScriptFileForCLI: async (f, v, ea, args, lib, source, check) => {
+    check(); executions++; return executions === 1 ? { arrowId: undefined, nodeId: 'saved' } : JSON.parse(JSON.stringify({ arrowId: undefined, nodeId: 'saved' }));
+  } };
+  const input = request('script', { script: file.path, trusted: true, requestId: 'undefined-result' });
+  const result = await h.manager.execute(input);
+  assert.equal(result.error.code, 'OUTCOME_UNKNOWN'); assert.equal(result.persistence, 'unknown');
+  assert.deepEqual(await h.manager.execute(input), result); assert.equal(executions, 1);
+  const safe = await h.manager.execute({ ...input, requestId: 'safe-result' });
+  assert.equal(safe.ok, true); assert.deepEqual(safe.data, { nodeId: 'saved' });
+});
+
+function authoringView(h, initial = []) {
+  let elements = structuredClone(initial), selected = {};
+  const model = { textElements: new Map(), markdownImages: new Map(), equations: new Map(), mermaids: new Map(),
+    getFileEntries: () => [], exportPreparedSaveData: () => ({ files: [] }) };
+  const view = Object.assign(new h.View(), { id: 'owned-view', file: h.files[0], plugin: h.plugin, excalidrawData: model,
+    isLoaded: true, isClosingOrMigrating: () => false, isSameFileEditingActive: () => false, isPersistenceBusy: () => false,
+    getScene: () => ({ elements, appState: {}, files: {} }), isDirty: () => false,
+    excalidrawAPI: { getSceneElements: () => elements, getSceneElementsIncludingDeleted: () => elements, getFiles: () => ({}), getAppState: () => ({ selectedElementIds: selected }) },
+    addElements: async options => { options.validateBeforePublish(); elements = structuredClone(options.newElements); return true; },
+    saveWithOutcome: async () => ({ requestedRevision: 1, acknowledgedRevision: 1, currentRevision: 1, status: 'persisted' }),
+  });
+  h.plugin.app.workspace.getLeavesOfType = () => [{ view }];
+  const lib = { getCommonBounds: ([e]) => [e.x, e.y, e.x + e.width, e.y + e.height],
+    mutateElement: (element, map, set) => { Object.assign(element, set); element.version++; },
+    convertToExcalidrawElements: skeletons => skeletons.map(e => ({ ...e, groupIds: [], version: 1 })) };
+  h.plugin.getCLIRuntime = () => lib;
+  const ea = { elementsDict: {}, imagesDict: {}, setView() {}, getElements() { return Object.values(this.elementsDict); },
+    copyViewElementsToEAforEditing(values) { for (const e of structuredClone(values)) this.elementsDict[e.id] = e; } };
+  return { view, ea, lib, select: value => { selected = value; } };
+}
+
+test('polygon skeletons and updates support dense bounded line contours without accepting foreign fields', async () => {
+  const h = harness(), points = Array.from({ length: 250 }, (_, i) => [i, i % 5]);
+  points[249] = [...points[0]];
+  assert.doesNotThrow(() => h.elements.validateBatch([{ type: 'line', points, polygon: true }]));
+  assert.throws(() => h.elements.validateBatch([{ type: 'arrow', polygon: true }]));
+  assert.throws(() => h.elements.validateBatch([{ type: 'line', polygon: 'yes' }]));
+  assert.throws(() => h.elements.validateBatch([{ type: 'line', points: Array(1001).fill([0, 0]) }]));
+  assert.throws(() => h.elements.validateBatch([{ type: 'line', strokeLinecap: 'round' }]));
+  assert.throws(() => h.elements.validateBatch([{ type: 'line', points: points.slice(0, -1), polygon: true }]), error => error.field === 'polygon');
+  assert.throws(() => h.elements.validateBatch([{ type: 'line', points: [[0, 0], [1, 1], [0, 0]], polygon: true }]));
+  assert.equal(h.apply.validateOperations([{ op: 'update', id: 'line', set: { polygon: false } }]).length, 1);
+  const a = authoringView(h, [{ id: 'line', type: 'line', points: [[0, 0], [50, 0], [50, 50]], x: 0, y: 0, width: 50, height: 50 }]);
+  const run = () => h.apply.applyDrawing(h.manager, { path: a.view.file.path, expectedRevision: h.manager.targets.revision(a.view), operations: [{ op: 'update', id: 'line', set: { polygon: true } }] }, a.ea);
+  await assert.rejects(run(), error => error.field === 'polygon');
+});
+
+test('selection packets capture exact targets and bound labels independently of later selection', async () => {
+  const h = harness(), a = authoringView(h, [
+    { id: 'shape', type: 'rectangle', x: 10, y: 20, width: 100, height: 60, frameId: 'frame', boundElements: [{ id: 'label', type: 'text' }] },
+    { id: 'label', type: 'text', text: 'Target', containerId: 'shape', x: 20, y: 30, width: 80, height: 20 },
+    { id: 'other', type: 'rectangle', x: 300, y: 0, width: 40, height: 40 },
+  ]);
+  a.select({ shape: true });
+  const result = await h.manager.execute(request('selection', { path: a.view.file.path, view: a.view.id }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const packet = result.data;
+  assert.equal(packet.vault, 'Test'); assert.equal(packet.view, a.view.id);
+  assert.deepEqual(packet.elements.map(e => e.id), ['shape', 'label']);
+  assert.equal(packet.elements[0].labelId, 'label'); assert.equal(packet.elements[0].text, 'Target');
+  assert.deepEqual(packet.elements[0].bounds, [10, 20, 110, 80]);
+  assert.equal(packet.elements[1].selected, false);
+  a.select({});
+  const read = await h.manager.execute(request('read', { path: packet.path, view: packet.view, source: 'live', ids: packet.elements.map(e => e.id), revision: packet.revision, detail: 'elements' }));
+  assert.equal(read.ok, true); assert.equal(read.data.total, 2);
+  assert.equal((await h.manager.execute(request('selection', { path: packet.path }))).error.code, 'INVALID_INPUT');
+});
+
+test('drawing image insertion keeps links and anchor options while refusing ordinary Markdown and source races', async () => {
+  for (const mode of ['drawing', 'markdown', 'self', 'changed']) {
+    const h = harness(), a = authoringView(h);
+    const asset = new h.files[0].constructor(mode === 'markdown' ? 'Notes/Plain.md' : mode === 'self' ? a.view.file.path : 'Maps/Source.excalidraw.md');
+    if (mode !== 'self') h.files.push(asset);
+    let published = false, called = false;
+    a.view.addElements = async options => { options.validateBeforePublish(); published = true; return true; };
+    a.ea.addImage = async (x, y, file, scale, anchor) => {
+      called = true; assert.equal(file, asset); assert.equal(scale, false); assert.equal(anchor, false);
+      if (mode === 'changed') asset.stat.size++;
+      a.ea.elementsDict.image = { id: 'image', type: 'image', version: 1, groupIds: [] }; return 'image';
+    };
+    const revision = h.manager.targets.revision(a.view);
+    const run = () => h.apply.applyDrawing(h.manager, { path: a.view.file.path, expectedRevision: revision,
+      operations: [{ op: 'image', id: 'embed', asset: asset.path, scale: false, anchor: false }] }, a.ea);
+    if (mode === 'drawing') { const result = await run(); assert.equal(result.persistence, 'saved'); assert.equal(result.data.idMap.embed, 'image'); }
+    else { await assert.rejects(run(), error => error.code === (mode === 'changed' ? 'STALE_REVISION' : 'INVALID_INPUT')); assert.equal(published, false); }
+    assert.equal(called, mode === 'drawing' || mode === 'changed');
+  }
+});
 
 test('registration validates minimum API, optional method and desktop without bumping the baseline', () => {
   for (const options of [{ supported: false }, { native: false }, { desktop: false }]) {
     const h = harness(options); h.manager.initialize(); assert.equal(h.registrations.size, 0);
   }
-  const h = harness(); h.manager.initialize(); assert.equal(h.registrations.size, 15);
+  const h = harness(); h.manager.initialize(); assert.equal(h.registrations.size, 16);
   assert.deepEqual(h.versionChecks, ['1.12.2']);
 });
 
@@ -190,6 +319,28 @@ function productionMethod(path, className, name, dependencies = {}) {
   new Function('exports', ...Object.keys(dependencies), compiled)(exports, ...Object.values(dependencies));
   return exports.Loaded.prototype[name];
 }
+
+test('addMermaid rejects unavailable CLI dependencies before the interactive converter while manual calls retain it', async () => {
+  const h = harness(); let conversions = 0;
+  const convert = productionMethod('src/shared/ExcalidrawAutomate.ts', 'ExcalidrawAutomate', 'addMermaid', {
+    isCLIScript: h.scriptContext.isCLIScript, CLIError: h.protocol.CLIError,
+    mermaidToExcalidraw: async () => { conversions++; return { elements: [] }; },
+  });
+  const api = { features: { isActive: () => true } };
+  const gateway = { getAPI: () => api, checkVersion: () => ({ valid: true }) };
+  const ea = { plugin: { extrasGateway: gateway }, style: { fontSize: 20, roundness: null } };
+  for (const state of ['missing', 'incompatible', 'disabled']) {
+    gateway.getAPI = () => state === 'missing' ? null : api;
+    gateway.checkVersion = () => ({ valid: state !== 'incompatible' });
+    api.features.isActive = () => state !== 'disabled';
+    await assert.rejects(h.scriptContext.withCLIScriptContext(ea, () => convert.call(ea, 'graph TD; A-->B')), error => error.code === 'DEPENDENCY_UNAVAILABLE');
+    assert.equal(conversions, 0); assert.equal(h.scriptContext.isCLIScript(ea), false);
+  }
+  await convert.call(ea, 'graph TD; A-->B'); assert.equal(conversions, 1);
+  gateway.getAPI = () => api; gateway.checkVersion = () => ({ valid: true }); api.features.isActive = () => true;
+  await h.scriptContext.withCLIScriptContext(ea, () => convert.call(ea, 'graph TD; A-->B'));
+  assert.equal(conversions, 2);
+});
 
 test('delayed text preparation leaves concurrent metadata and the scene intact when publication is rejected', async () => {
   let resume;

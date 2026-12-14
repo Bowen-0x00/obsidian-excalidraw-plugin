@@ -12,6 +12,7 @@ import {
   type EventRef,
   type MarkdownFileInfo,
 } from "obsidian";
+import { around } from "monkey-around";
 import type {
   ExcalidrawElement,
   ExcalidrawImageElement,
@@ -159,7 +160,7 @@ class MarkdownFragmentView extends MarkdownView {
 
   /** Redirects TextFileView autosave to the managed Markdown-image fragment. */
   public async save(): Promise<void> {
-    if (this.closing) {
+    if (this.closing || !this.containerEl.isConnected) {
       return;
     }
     this.data = this.getViewData();
@@ -182,6 +183,10 @@ class MarkdownImageEditorController {
   private renderTimer: number | null = null;
   private renderGeneration = 0;
   private closed = false;
+  private closePromise: Promise<void> | null = null;
+  private removePopoutCloseShortcut: (() => void) | null = null;
+  private requestPopoutClose: (() => void) | null = null;
+  private removeEditorDetachRoute: (() => void) | null = null;
   private editorChangeRef: EventRef | null = null;
   private selectionGeneration = 0;
   private initializing = false;
@@ -251,15 +256,20 @@ class MarkdownImageEditorController {
         title: t("MARKDOWN_IMAGE_TITLE"),
       });
       this.tab.onClose = () => void this.close();
+      const tab = this.tab;
       this.tab.onFocus = (view) => void this.handleSidepanelFocus(view);
-      this.tab.onWindowMigrated = () => void this.rebuildEditor();
+      this.tab.onWindowMigrated = () => {
+        this.bindPopoutCloseShortcut(tab, sidepanel.leaf);
+        void this.rebuildEditor();
+      };
       this.tab.onExcalidrawViewClosed = () => void this.invalidateOwner(false);
       this.watchActiveExcalidrawView();
       this.renderPanel();
-      await this.app.workspace.revealLeaf(sidepanel.leaf);
+      await sidepanel.reveal();
       if (!this.tab || this.closed || !this.ensureOwnerValid()) {
         return false;
       }
+      this.bindPopoutCloseShortcut(tab, sidepanel.leaf);
       this.sidepanelRevealComplete = true;
 
       if (!element) {
@@ -312,7 +322,7 @@ class MarkdownImageEditorController {
     this.focusEditorOnMount = true;
     this.sidepanelRevealComplete = false;
     this.tab.open(false);
-    await this.app.workspace.revealLeaf(sidepanel.leaf);
+    await sidepanel.reveal();
     if (!this.tab || !this.ensureOwnerValid()) {
       return;
     }
@@ -1762,6 +1772,18 @@ class MarkdownImageEditorController {
     if (!this.ensureOwnerValid()) {
       return;
     }
+    const leaf = editorView.leaf;
+    const requestClose = this.requestPopoutClose;
+    if (requestClose) {
+      // Obsidian's native Close command can detach the active embedded leaf
+      // directly. Flush through the sidepanel before that leaf loses its editor.
+      this.removeEditorDetachRoute = around(leaf, {
+        detach: detach => () => {
+          if (this.editorLeaf === leaf && this.requestPopoutClose === requestClose) requestClose();
+          else detach.call(leaf);
+        },
+      });
+    }
     editorView.containerEl.addClass("excalidraw-markdown-fragment-view");
     editorView.containerEl
       .querySelectorAll(".inline-title")
@@ -1867,9 +1889,12 @@ class MarkdownImageEditorController {
       return;
     }
 
-    this.app.workspace.setActiveLeaf(editorView.leaf, { focus: true });
-    editorView.editor.focus();
     const targetWindow = editorView.containerEl.ownerDocument.defaultView;
+    // This editor uses a detached workspace leaf. Obsidian's leaf focus can
+    // promote the main workspace while its DOM is already hosted by a popout.
+    this.app.workspace.setActiveLeaf(editorView.leaf, { focus: false });
+    targetWindow?.focus();
+    editorView.editor.focus();
     if (targetWindow) {
       this.stabilizeActiveEditor(editorView, targetWindow);
     }
@@ -2098,6 +2123,7 @@ class MarkdownImageEditorController {
     }
     const element = this.element;
     const editorView = this.editorView;
+    if (!editorView.containerEl.isConnected) return Promise.resolve();
     const renderSettings = this.renderSettings;
     const markdown = editorView.getViewData();
     this.cancelScheduledRender();
@@ -2321,6 +2347,8 @@ class MarkdownImageEditorController {
   private async flushAndDetachEditor(saveEditor: boolean = true): Promise<void> {
     const editorView = this.editorView;
     const editorLeaf = this.editorLeaf;
+    this.removeEditorDetachRoute?.();
+    this.removeEditorDetachRoute = null;
     this.stopMobileViewPatch();
     this.editorView = null;
     this.editorLeaf = null;
@@ -2353,12 +2381,50 @@ class MarkdownImageEditorController {
    * previously this flushed into excalidrawData via a fire-and-forget call with no forced save,
    * so data could sit unsaved indefinitely, which is especially risky on mobile.
    */
-  private async close(): Promise<void> {
-    if (this.closed) {
+  private close(): Promise<void> {
+    return (this.closePromise ??= this.finishClosing());
+  }
+
+  private bindPopoutCloseShortcut(tab: ExcalidrawSidepanelTab, leaf: WorkspaceLeaf): void {
+    this.removePopoutCloseShortcut?.();
+    this.removePopoutCloseShortcut = null;
+    const document = tab.containerEl.ownerDocument;
+    const ownerWindow = document.defaultView;
+    if (!ownerWindow || document === this.app.workspace.containerEl.ownerDocument) {
       return;
     }
+    const requestClose = this.requestPopoutClose = () => {
+      if (this.closed) return;
+      void this.dispose().then(() => {
+        if (leaf.containerEl.isConnected && leaf.containerEl.ownerDocument === document) {
+          leaf.detach();
+        }
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = DEVICE.isMacOS ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (
+        !mod || event.shiftKey || event.altKey || event.key.toLowerCase() !== "w" ||
+        !event.composedPath().includes(tab.containerEl)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      requestClose();
+    };
+    ownerWindow.addEventListener("keydown", onKeyDown, true);
+    this.removePopoutCloseShortcut = () => {
+      this.requestPopoutClose = null;
+      ownerWindow.removeEventListener("keydown", onKeyDown, true);
+    };
+  }
+
+  private async finishClosing(): Promise<void> {
     const canClearOwnerEditing = this.isOwnerIdentityValid();
     this.closed = true;
+    this.removePopoutCloseShortcut?.();
+    this.removePopoutCloseShortcut = null;
     this.sidepanelRevealComplete = false;
     if (activeController === this) {
       activeController = null;
@@ -2400,8 +2466,9 @@ class MarkdownImageEditorController {
   }
 
   public async dispose(): Promise<void> {
-    this.tab?.close();
+    const tab = this.tab;
     await this.close();
+    tab?.close();
   }
 }
 

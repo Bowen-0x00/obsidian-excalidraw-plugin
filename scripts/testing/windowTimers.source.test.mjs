@@ -29,7 +29,7 @@ async function setup(t) {
     "../../constants/constants": { MD_EX_SECTIONS: [] },
     "../../lang/helpers": { t: key => key },
     "../../utils/pathUtils": { cleanSectionHeading: text => text },
-    "src/constants/constants": { ICON_NAME: "excalidraw", VIEW_TYPE_SIDEPANEL: "sidepanel" },
+    "src/constants/constants": { DEVICE: { isDesktop: true }, ICON_NAME: "excalidraw", VIEW_TYPE_SIDEPANEL: "sidepanel" },
     "src/lang/helpers": { t: key => key },
     "src/utils/excalidrawViewLookup": { getLastActiveExcalidrawView: () => null },
     "./SidepanelTab": { ExcalidrawSidepanelTab: class {} },
@@ -160,9 +160,10 @@ test("Markdown embed debounce follows a live render context into another window"
   const { main, popout, cleanups } = await setup(t);
   let observe, child, renders = 0;
   popout.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} disconnect() {} };
-  const attrs = new Set(), container = {
+  const attrs = new Map(), container = {
     ownerDocument: { defaultView: popout },
-    removeAttribute: name => attrs.delete(name), setAttribute: name => attrs.add(name),
+    getAttribute: name => attrs.get(name) ?? null,
+    removeAttribute: name => attrs.delete(name), setAttribute: (name, value) => attrs.set(name, value),
     empty() {}, appendChild(image) { image.parentElement = this; },
   };
   const graph = sourceHarness({ obsidian: { MarkdownRenderChild: class {

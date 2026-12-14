@@ -1,7 +1,15 @@
 import { DrawingEmbedControls } from "./DrawingEmbedControls";
 import { getDrawingEmbedActions, setDrawingEmbedActions } from "./drawingEmbedActions";
 import { getDrawingEmbedOpenTooltip, openDrawingEmbed } from "./openDrawingEmbed";
-import { parseEmbedAlias } from "../editor/embedDimensions";
+import { withAreaPadding } from "../editor/embedPadding";
+import {
+  drawingEmbedShowsMarkdown,
+  getDrawingEmbedAppearance,
+  getDrawingEmbedDisplay,
+  getDrawingEmbedScale,
+  isDrawingImageReference as isExplicitImageEmbed,
+  resolveDrawingEmbedTarget,
+} from "src/utils/drawingEmbedOptions";
 import {
   App,
   MarkdownPostProcessorContext,
@@ -14,29 +22,27 @@ import {
   MARKDOWN_TO_SVG_RENDER_CLASS,
   RERENDER_EVENT,
   VIEW_TYPE_EXCALIDRAW, //ymjr
-  PLUGIN_ID, //ymjr
+  getCommonBoundingBox,
+  nanoid,
 } from "../../constants/constants";
 import { EmbeddedFilesLoader } from "../../shared/EmbeddedFileLoader";
-import { createPNG, createSVG } from "../../utils/excalidrawAutomateUtils";
-import ExcalidrawView from "../../view/ExcalidrawView";
+import { createPNG, createSVG, getTemplate } from "../../utils/excalidrawAutomateUtils";
+import { getSceneFrames } from "src/utils/frameMetadata";
+import type { DrawingFrameChoice } from "src/types/frameTypes";
+import ExcalidrawView from "../../view/ExcalidrawView"; //ymjr
 import type ExcalidrawPlugin from "../main";
 import { getIMGFilename } from "../../utils/fileUtils";
 import {
   getEmbeddedFilenameParts,
-  getExportTheme,
   getQuickImagePreview,
   getExportPadding,
-  getWithBackground,
-  hasExportTheme,
   convertSVGStringToElement,
-  isImagePartRef,
-  isMaskFile,
 } from "../../utils/utils";
 import {
   getParentOfClass,
-  isObsidianThemeDark,
   getFileCSSClasses,
   getSafeFrontmatter,
+  type ValidFrontmatter,
 } from "../../utils/obsidianUtils";
 import { linkClickModifierType } from "../../utils/modifierkeyHelper";
 import { ImageKey, getImageCache } from "../../shared/ImageCache";
@@ -51,8 +57,12 @@ import {
 import { ExportSettings } from "src/types/exportUtilTypes";
 import { setElementDisplay } from "src/utils/htmlUtils";
 import { setStyle } from "src/utils/styleUtils";
+import { getDrawingPaddingMax } from "src/utils/drawingPadding";
+import { readDrawingPreviewElements } from "src/utils/drawingPreviewScene";
 import { getGlobalTaskQueue } from "src/shared/GlobalTaskQueue";
+import { observePointerPress } from "../../utils/pointerPress";
 import { renderMarkdownEmbed } from "./MarkdownEmbedRenderChild";
+import { cloneOwnedPNGImage, discardOwnedPNGImage, hasOwnedPNGImageSource, registerOwnedPNGImageSources, setOwnedPNGImageSource } from "../../utils/ownedPNGImage";
 
 interface imgElementAttributes {
   file?: TFile;
@@ -69,25 +79,28 @@ let app: App;
 let vault: Vault;
 let metadataCache: MetadataCache;
 let readingControls: Set<DrawingEmbedControls> | null = null;
+let drawingFrames: Map<TFile, { mtime: number; frames: Promise<DrawingFrameChoice[]> }> | null = null;
+const pendingEmbedPresses = new Map<Element, () => void>();
 
-const getDefaultWidth = (plugin: ExcalidrawPlugin): string => {
-  const width = parseInt(plugin.settings.width);
-  if (isNaN(width) || width === 0 || width === null) {
-    if (getDefaultHeight(plugin) !== "") {
-      return "";
-    }
-    return "400";
+const getDrawingFrames = (file: TFile): Promise<DrawingFrameChoice[]> => {
+  const entries = drawingFrames;
+  if (!entries) return Promise.resolve<DrawingFrameChoice[]>([]);
+  const mtime = file.stat.mtime, cached = entries.get(file);
+  if (cached?.mtime === mtime) return cached.frames;
+  const frames = getTemplate(plugin, file.path, false, new EmbeddedFilesLoader(plugin), 0).then(scene =>
+    file.stat.mtime !== mtime ? [] : getSceneFrames(scene.elements).map(frame => ({
+      id: frame.id, name: frame.name, marker: frame.frameRole === "marker", reference: frame.id,
+    })));
+  entries.set(file, { mtime, frames });
+  if (entries.size > 128) {
+    const oldest = [...entries.keys()][0];
+    if (oldest) entries.delete(oldest);
   }
-  return plugin.settings.width;
+  return frames;
 };
 
-const getDefaultHeight = (plugin: ExcalidrawPlugin): string => {
-  const height = parseInt(plugin.settings.height);
-  if (isNaN(height) || height === 0 || height === null) {
-    return "";
-  }
-  return plugin.settings.height;
-};
+const getDefaultWidth = (plugin: ExcalidrawPlugin): string => getDrawingEmbedDisplay(plugin).width ?? "";
+const getDefaultHeight = (plugin: ExcalidrawPlugin): string => getDrawingEmbedDisplay(plugin).height ?? "";
 
 /**
  * Utility to aggressively halt background image decoding and free Blob memory
@@ -97,11 +110,12 @@ const discardImage = (el: Element | null) => {
   if (!el) {
     return;
   }
-  const images = isInstanceOfHTMLImageElement(el)
+  pendingEmbedPresses.get(el)?.();
+  const images = hasOwnedPNGImageSource(el) || isInstanceOfHTMLImageElement(el)
     ? [el]
     : Array.from(el.querySelectorAll("img"));
   images.forEach((img) => {
-    if (img.src.startsWith("blob:")) {
+    if (!discardOwnedPNGImage(img) && img.src.startsWith("blob:")) {
       getImageCache().releaseObsidianURL(img.src);
     }
     // Instantly aborts the browser's background V8 image decoder task
@@ -111,6 +125,7 @@ const discardImage = (el: Element | null) => {
 
 export const initializeMarkdownPostProcessor = (p: ExcalidrawPlugin) => {
   plugin = p;
+  p.register(registerOwnedPNGImageSources());
   app = plugin.app;
   vault = app.vault;
   metadataCache = app.metadataCache;
@@ -118,10 +133,14 @@ export const initializeMarkdownPostProcessor = (p: ExcalidrawPlugin) => {
   // their controls/viewers; context cleanup removes completed owners promptly.
   const owners = new Set<DrawingEmbedControls>();
   readingControls = owners;
+  const frames = new Map<TFile, { mtime: number; frames: Promise<DrawingFrameChoice[]> }>();
+  drawingFrames = frames;
   p.register(() => {
+    for (const cancel of pendingEmbedPresses.values()) cancel();
     for (const controls of [...owners]) controls.unload();
     owners.clear();
     if (readingControls === owners) readingControls = null;
+    frames.clear(); if (drawingFrames === frames) drawingFrames = null;
   });
 };
 
@@ -134,6 +153,7 @@ const _getPNG = async ({
   file,
   exportSettings,
   loader,
+  forceExport = false,
 }: {
   imgAttributes: imgElementAttributes;
   filenameParts: FILENAMEPARTS;
@@ -143,21 +163,13 @@ const _getPNG = async ({
   file: TFile;
   exportSettings: ExportSettings;
   loader: EmbeddedFilesLoader;
+  forceExport?: boolean;
 }): Promise<HTMLImageElement> => {
-  const width = parseInt(imgAttributes.fwidth);
-  const scale =
-    width >= 2400
-      ? 5
-      : width >= 1800
-        ? 4
-        : width >= 1200
-          ? 3
-          : width >= 600
-            ? 2
-            : 1;
+  const scale = getDrawingEmbedScale(imgAttributes.fwidth);
 
   const cacheKey = {
     ...filenameParts,
+    cacheId: "frame-thumbnail-v2",
     isDark: theme === "dark",
     previewImageType: PreviewImageType.PNG,
     scale,
@@ -165,24 +177,23 @@ const _getPNG = async ({
     inlineFonts: true, //though for PNG this makes no difference, but the key requires it
   };
 
-  if (cacheReady) {
-    const src = await getImageCache().getImageFromCache(cacheKey, {
-      expectedPayloadKind: "raster",
-    });
-    if (src && typeof src === "string") {
-      img.src = src;
-      return img;
-    }
-  }
+  const cached = cacheReady
+    ? await getImageCache().getImageCacheData(cacheKey, {
+        expectedPayloadKind: "raster",
+      })
+    : undefined;
 
-  const quickPNG = !isImagePartRef(filenameParts)
+  const hasImageReference = isExplicitImageEmbed(imgAttributes.fname);
+  if (loader.terminate) return null;
+  const quickPNG = !forceExport && !cached && !hasImageReference
     ? await getQuickImagePreview(plugin, file.path, "png")
     : undefined;
 
   const png =
+    cached?.blob ??
     quickPNG ??
     (await createPNG(
-      isImagePartRef(filenameParts)
+      hasImageReference
         ? filenameParts.filepath + filenameParts.linkpartReference
         : file.path,
       scale,
@@ -206,21 +217,16 @@ const _getPNG = async ({
       0,
       getExportPadding(plugin, file),
     ));
-  if (!png) {
+  if (!png || loader.terminate) {
     return null;
   }
-  const blobUrl = URL.createObjectURL(png);
-  img.src = blobUrl;
+  // Each renderer owns its URL. Concurrent cache replacements and discarded
+  // siblings must never revoke an image which is still fetching/decoding.
+  setOwnedPNGImageSource(img, png);
 
-  // Revoke the ObjectURL after the image loads or fails to prevent memory leaks
-  if (!cacheReady) {
-    const cleanup = () => URL.revokeObjectURL(blobUrl);
-    img.addEventListener("load", cleanup, { once: true });
-    img.addEventListener("error", cleanup, { once: true });
-  }
-
-  if (cacheReady) {
-    getImageCache().addImageToCache(cacheKey, blobUrl, png);
+  if (cacheReady && !cached) {
+    // Persist the blob, independently of any particular IMG's lifetime.
+    getImageCache().addImageToCache(cacheKey, "", png);
   }
 
   return img;
@@ -306,6 +312,7 @@ const _getSVGIMG = async ({
   exportSettings.skipInliningFonts = false;
   const cacheKey = {
     ...filenameParts,
+    cacheId: "markdown-svg-fonts-v1",
     isDark: theme === "dark",
     previewImageType: PreviewImageType.SVGIMG,
     scale: 1,
@@ -327,9 +334,13 @@ const _getSVGIMG = async ({
   if (!(filenameParts.hasBlockref || filenameParts.hasSectionref)) {
     const quickSVG = await getQuickImagePreview(plugin, file.path, "svg");
     if (quickSVG) {
-      const svg = convertSVGStringToElement(quickSVG);
-      if (svg) {
-        return addSVGToImgSrc(img, svg, cacheReady, cacheKey);
+      // The autoexport is an external SVG. Use the drawing when it omits
+      // fonts that this local preview can include.
+      const source = await getTemplate(plugin, file.path, false, loader, 0);
+      if (source && !source.elements.some((element) => element.type === "text" &&
+        !plugin.getFontManager().canInlineFont(element.fontFamily))) {
+        const svg = convertSVGStringToElement(quickSVG);
+        if (svg) return addSVGToImgSrc(img, svg, cacheReady, cacheKey);
       }
     }
   }
@@ -401,6 +412,7 @@ const _getSVGNative = async ({
   exportSettings.skipInliningFonts = false;
   const cacheKey = {
     ...filenameParts,
+    cacheId: "markdown-svg-fonts-v1",
     isDark: theme === "dark",
     previewImageType: PreviewImageType.SVG,
     scale: 1,
@@ -494,6 +506,23 @@ const _getSVGNative = async ({
     getImageCache().addImageToCache(cacheKey, "", svg);
   }
 
+  // Inline SVGs share the document's ID space. Keep each exported frame clip
+  // local to this instance, including when several embeds read the same cache entry.
+  const clips = svg.querySelectorAll<SVGClipPathElement>(":scope > defs > clipPath[id]");
+  if (clips.length > 0) {
+    const prefix = `excalidraw-clip-${nanoid()}`;
+    const clipIds = new Map<string, string>();
+    clips.forEach((clip, index) => {
+      const id = `${prefix}-${index}`;
+      clipIds.set(`url(#${clip.id})`, `url(#${id})`);
+      clip.id = id;
+    });
+    for (const element of svg.querySelectorAll("[clip-path]")) {
+      const reference = clipIds.get(element.getAttribute("clip-path"));
+      if (reference) element.setAttribute("clip-path", reference);
+    }
+  }
+
   if (width && !isNaN(width)) {
     svg.setAttribute("width", width.toString());
   } else {
@@ -517,7 +546,10 @@ const getIMG = async (
   embedEl?: Node,
   isRenderActive?: () => boolean,
   freshOwnedPayload: boolean = false,
+  ownerDocument: Document = embedEl?.ownerDocument,
+  options?: { signal: AbortSignal; forcePNGExport: boolean },
 ): Promise<HTMLImageElement | HTMLDivElement> => {
+  if (options?.signal.aborted) return null;
   let file = imgAttributes.file;
   if (!imgAttributes.file) {
     const f = vault.getAbstractFileByPath(imgAttributes.fname?.split("#")[0]);
@@ -534,32 +566,14 @@ const getIMG = async (
     s.replaceAll(" ", "-"),
   );
 
-  const forceTheme = hasExportTheme(plugin, file)
-    ? getExportTheme(plugin, file, "light")
-    : undefined;
-
-  const exportSettings: ExportSettings = {
-    withBackground: getWithBackground(plugin, file),
-    withTheme: forceTheme ? true : plugin.settings.exportWithTheme,
-    isMask: isMaskFile(plugin, file),
-  };
-
-  const theme =
-    forceTheme ??
-    (plugin.settings.previewMatchObsidianTheme
-      ? isObsidianThemeDark()
-        ? "dark"
-        : "light"
-      : !plugin.settings.exportWithTheme
-        ? "light"
-        : undefined);
-  if (theme) {
-    exportSettings.withTheme = true;
-  }
+  const { settings: exportSettings, theme } = getDrawingEmbedAppearance(plugin, file);
+  exportSettings.inlineRestrictedFonts = true;
   const loader = new EmbeddedFilesLoader(
     plugin,
     theme ? theme === "dark" : undefined,
   );
+  const abort = () => { loader.terminate = true; };
+  options?.signal.addEventListener("abort", abort, { once: true });
 
   let terminationTimer: number;
   if (embedEl || isRenderActive) {
@@ -576,10 +590,12 @@ const getIMG = async (
   let resultElement: HTMLImageElement | HTMLDivElement = null;
   try {
     await plugin.awaitInit();
-    if (isRenderActive && !isRenderActive()) return null;
-    switch (plugin.settings.previewImageType) {
+    if (loader.terminate || (isRenderActive && !isRenderActive())) return null;
+    switch (options?.forcePNGExport ? PreviewImageType.PNG : plugin.settings.previewImageType) {
       case PreviewImageType.PNG: {
-        const img = createEl("img");
+        // A decoded/released blob URL cannot be fetched again after adoption
+        // into another document. Start the image in its final owning realm.
+        const img = ownerDocument ? ownerDocument.adoptNode(createEl("img")) : createEl("img");
         setImgStyle({
           element: img,
           imgAttributes,
@@ -595,6 +611,7 @@ const getIMG = async (
           file,
           exportSettings,
           loader,
+          forceExport: options?.forcePNGExport,
         });
         break;
       }
@@ -643,6 +660,7 @@ const getIMG = async (
       }
     }
   } finally {
+    options?.signal.removeEventListener("abort", abort);
     if (terminationTimer) {
       window.clearInterval(terminationTimer);
     }
@@ -696,7 +714,6 @@ const createImgElement = async (
   imgOrDiv.setAttribute("draggable", "false");
   imgOrDiv.setAttribute("onCanvas", onCanvas ? "true" : "false");
 
-  let timer: number;
   const clickEvent = (ev: MouseEvent) => {
     if (isRenderActive && !isRenderActive()) return;
     if (
@@ -715,42 +732,26 @@ const createImgElement = async (
     if (src) openDrawingEmbed(plugin, src, ev, imgOrDiv);
   };
   //https://github.com/zsviczian/obsidian-excalidraw-plugin/issues/1003
-  let pointerDownEvent: PointerEvent | null = null;
-  const eventElement = imgOrDiv as HTMLElement;
-
-  /*plugin.settings.previewImageType === PreviewImageType.SVG
-    ? imgOrDiv.firstElementChild as HTMLElement
-    : imgOrDiv;*/
-
-  eventElement.addEventListener("pointermove", (ev) => {
-    if (!timer) {
-      return;
-    }
-    if (
-      Math.abs(ev.screenX - pointerDownEvent.screenX) > 10 ||
-      Math.abs(ev.screenY - pointerDownEvent.screenY) > 10
-    ) {
-      window.clearTimeout(timer);
-      timer = null;
-    }
-  });
+  const eventElement: HTMLElement = imgOrDiv;
   eventElement.addEventListener("pointerdown", (ev) => {
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+    if (!ev.isPrimary || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
     if (imgOrDiv?.parentElement?.hasClass("canvas-node-content")) {
       return;
     }
-    const PLUGIN = app.plugins.plugins[PLUGIN_ID] as ExcalidrawPlugin; //ymjr
     const timeoutValue = DEVICE.isDesktop
-      ? PLUGIN.settings.longPressDesktop
-      : PLUGIN.settings.longPressMobile;
-    timer = window.setTimeout(() => clickEvent(ev), timeoutValue);
-    pointerDownEvent = ev;
-  });
-  eventElement.addEventListener("pointerup", () => {
-    if (timer) {
+      ? plugin.settings.longPressDesktop
+      : plugin.settings.longPressMobile;
+    pendingEmbedPresses.get(eventElement)?.();
+    const ownerDocument = eventElement.ownerDocument;
+    const cancel = observePointerPress(eventElement, ev, () => {
       window.clearTimeout(timer);
-    }
-    timer = null;
+      pendingEmbedPresses.delete(eventElement);
+    });
+    const timer = window.setTimeout(() => {
+      cancel();
+      if (eventElement.isConnected && eventElement.ownerDocument === ownerDocument) clickEvent(ev);
+    }, timeoutValue);
+    pendingEmbedPresses.set(eventElement, cancel);
   });
   eventElement.addEventListener("click", ev => {
     if (!(ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) || onCanvas) return;
@@ -761,6 +762,7 @@ const createImgElement = async (
   });
   eventElement.addEventListener(RERENDER_EVENT, (e) => {
     e.stopPropagation();
+    pendingEmbedPresses.get(eventElement)?.();
     void getGlobalTaskQueue(plugin).addTask(async () => {
       const parent = imgOrDiv.parentElement;
       if (!parent || !parent.isConnected) {
@@ -789,6 +791,7 @@ const createImgElement = async (
         return;
       }
 
+      discardImage(imgOrDiv);
       parent.empty();
       if (!onCanvas) {
         setStyle(newImg, {
@@ -819,19 +822,45 @@ const createImgElement = async (
   const drawingFile = attr.file ?? vault.getFileByPath(drawingPath);
   const isCurrent = () => currentPlugin._loaded && vault.getFileByPath(drawingPath) === drawingFile &&
     (!isRenderActive || isRenderActive());
+  const frames = !onCanvas && drawingFile ? await getDrawingFrames(drawingFile) : [];
+  if (!isCurrent()) { discardImage(imgOrDiv); return null; }
   if (!onCanvas && drawingFile) setDrawingEmbedActions(imgOrDiv, {
     app: app, target: attr.fname, isCurrent,
+    frames,
     openDrawing: event => openDrawingEmbed(currentPlugin, attr.fname, event, imgOrDiv),
     getOpenTooltip: () => getDrawingEmbedOpenTooltip(currentPlugin.settings),
-    // A fullscreen viewer owns a fresh payload and must never revoke an inline
-    // embed's cached URL. Keep its crop/reference/theme through the same exporter.
+    // PNG already contains the displayed crop/theme. Reuse its encoded pixels
+    // with a separate URL instead of blocking fullscreen on a fresh 3x raster.
+    // Other renderers retain their independently owned export path.
     create: async active => {
-      const image = await getIMG({ ...attr, fwidth: "1600", fheight: "", imgstyle: [] }, false, undefined,
-        () => active() && isCurrent(), true);
+      if (!active() || !isCurrent()) return null;
+      const ownedPNG = hasOwnedPNGImageSource(imgOrDiv) ? cloneOwnedPNGImage(imgOrDiv) : null;
+      const image = ownedPNG ?? await getIMG({ ...attr, fwidth: "1600", fheight: "", imgstyle: [] }, false, undefined,
+        () => active() && isCurrent(), true, imgOrDiv.ownerDocument);
       image?.setAttribute("fileSource", attr.fname);
       return image;
     },
+    ...(hasOwnedPNGImageSource(imgOrDiv) ? {
+      upgrade: async (active: () => boolean, signal: AbortSignal) => {
+        const image = await getIMG({ ...attr, fwidth: "1600", fheight: "", imgstyle: [] }, false, undefined,
+          () => active() && !signal.aborted && isCurrent(), true, imgOrDiv.ownerDocument,
+          { signal, forcePNGExport: true });
+        image?.setAttribute("fileSource", attr.fname);
+        return image;
+      },
+    } : {}),
     discard: discardImage,
+    ...(withAreaPadding(attr.fname, null) !== null ? {
+      padding: {
+        value: getEmbeddedFilenameParts(attr.fname).padding ?? getExportPadding(currentPlugin, drawingFile),
+        getMax: async () => getDrawingPaddingMax(await readDrawingPreviewElements(vault, drawingFile), attr.fname, getCommonBoundingBox),
+        create: async (padding: number | null, active: () => boolean) => {
+          const fname = withAreaPadding(attr.fname, padding);
+          if (fname === null) return null;
+          return getIMG({ ...attr, fname }, false, undefined, () => active() && isCurrent(), true, imgOrDiv.ownerDocument);
+        },
+      },
+    } : {}),
   });
   return imgOrDiv;
 };
@@ -846,36 +875,47 @@ const createImageDiv = async (
   if (!img) {
     return null;
   }
-  return createDiv(attr.imgstyle.join(" "), (el) => el.append(img));
+  const container = img.ownerDocument.adoptNode(createDiv(attr.imgstyle.join(" ")));
+  container.append(img);
+  return container;
 };
 
-const isExplicitImageEmbed = (src: string): boolean => {
-  const parts = getEmbeddedFilenameParts(src);
-  return isImagePartRef(parts) || (parts.hasBlockref && parts.blockref === "as-image");
-};
+const resolveEmbedTarget = (src: string, sourcePath: string): TFile | null =>
+  resolveDrawingEmbedTarget(app, src, sourcePath);
 
-const resolveEmbedTarget = (src: string, sourcePath: string): TFile | null => {
-  if (!src) return null;
-  const filename = src.split("#")[0];
-  if (filename) return metadataCache.getFirstLinkpathDest(filename, sourcePath);
-  // Only recognized image fragments may refer to the containing drawing.
-  // The active workspace file can be different in nested notes and popouts.
-  return isExplicitImageEmbed(src) ? vault.getFileByPath(sourcePath) : null;
-};
+const getCachedFrontmatter = (file: TFile | null): ValidFrontmatter =>
+  getSafeFrontmatter(file && metadataCache.getFileCache(file)?.frontmatter);
 
-const embedsMarkdown = (file: TFile): boolean => {
-  const frontmatter = getSafeFrontmatter(metadataCache.getFileCache(file)?.frontmatter);
-  return Boolean(frontmatter["excalidraw-open-md"] || frontmatter["excalidraw-embed-md"]);
+const showsMarkdownInHover = (frontmatter: ValidFrontmatter): boolean => {
+  return Boolean(frontmatter["excalidraw-embed-md"] ||
+    (frontmatter["excalidraw-open-md"] && !plugin.settings.renderImageInHoverPreviewForMDNotes));
 };
 
 const getDrawingImageTarget = (embed: Element, sourcePath: string): TFile | null => {
   const src = embed.getAttribute("src");
   const file = resolveEmbedTarget(src, sourcePath);
   if (!file || !(file instanceof TFile) || !plugin.isExcalidrawFile(file)) return null;
-  if (isTextOnlyEmbed(embed)) return null;
-  if (embedsMarkdown(file) && !isExplicitImageEmbed(src)) return null;
+  if (drawingEmbedShowsMarkdown(app, file, src)) return null;
   return file;
 };
+
+/** Render a native Live Preview widget whose Markdown placeholder was left in place. */
+export function renderLivePreviewDrawingEmbed(embed: HTMLElement, sourcePath: string,
+  owner: Pick<MarkdownPostProcessorContext, "addChild">): boolean {
+  if (!plugin?._loaded || !getDrawingImageTarget(embed, sourcePath)) return false;
+  const renderPlugin = plugin;
+  void renderMarkdownEmbed(embed, embed, owner, {
+    enqueue: task => getGlobalTaskQueue(renderPlugin).addTask(task),
+    createImage: active => {
+      const file = getDrawingImageTarget(embed, sourcePath);
+      return file ? processInternalEmbed(embed, file, active) : Promise.resolve(null);
+    },
+    discardImage,
+    isPluginLoaded: () => renderPlugin._loaded && plugin === renderPlugin,
+    preserveNativePlaceholder: true,
+  });
+  return true;
+}
 
 const processReadingMode = async (
   embeddedItems: NodeListOf<Element> | [HTMLElement],
@@ -892,45 +932,33 @@ const processReadingMode = async (
   const promises: Promise<void>[] = [];
 
   for (const maybeDrawing of embeddedItems) {
-    // A detached candidate must not suppress later, connected embeds.
-    if (!maybeDrawing.isConnected) {
-      continue;
-    }
-
     //check to see if the file in the src attribute exists
     const file = getDrawingImageTarget(maybeDrawing, ctx.sourcePath);
 
     //if the embeddedFile exits and it is an Excalidraw file
-    //then lets replace the .internal-embed with the generated PNG or SVG image
+    //then render inside its claimed placeholder, including off-document sections
     if (file) {
       promises.push(
-        getGlobalTaskQueue(renderPlugin).addTask(async () => {
-          if (!renderPlugin._loaded || plugin !== renderPlugin || !maybeDrawing.isConnected) {
-            return;
-          }
-
-          const imgDiv = await processInternalEmbed(maybeDrawing, file);
-          if (!imgDiv) {
-            return;
-          }
-
-          // Ensure we don't attempt to append onto a detached DOM tree
-          if (!renderPlugin._loaded || plugin !== renderPlugin || !maybeDrawing.isConnected) {
-            discardImage(imgDiv);
-            return;
-          }
-
-          maybeDrawing.parentElement.replaceChild(imgDiv, maybeDrawing);
-          const image = imgDiv.querySelector(".excalidraw-embedded-img");
-          const actions = image && getDrawingEmbedActions(image);
-          const owners = readingControls;
-          if (showControls && owners && actions?.isCurrent() && !imgDiv.closest(".cm-content, .markdown-embed, .hover-popover, .canvas-node-content, .print")) {
-            const controls = new DrawingEmbedControls(imgDiv, actions);
-            owners.add(controls);
-            controls.register(() => owners.delete(controls));
-            try { ctx.addChild(controls); }
-            catch (error) { owners.delete(controls); controls.unload(); throw error; }
-          }
+        renderMarkdownEmbed(maybeDrawing as HTMLElement, maybeDrawing as HTMLElement, ctx, {
+          enqueue: task => getGlobalTaskQueue(renderPlugin).addTask(task),
+          createImage: active => processInternalEmbed(maybeDrawing, file, active),
+          discardImage,
+          isPluginLoaded: () => renderPlugin._loaded && plugin === renderPlugin,
+          // Reading sections are often prepared off-document. The render context,
+          // rather than isConnected, owns the claimed native placeholder's lifetime.
+          onImage: imgDiv => {
+            const image = imgDiv.querySelector(".excalidraw-embedded-img");
+            const actions = image && getDrawingEmbedActions(image);
+            const owners = readingControls;
+            if (showControls && owners && actions?.isCurrent() && !imgDiv.closest(".cm-content, .markdown-embed, .hover-popover, .canvas-node-content, .print")) {
+              const controls = new DrawingEmbedControls(imgDiv, actions, undefined, renderPlugin.drawingEmbedToolbar);
+              owners.add(controls);
+              controls.register(() => owners.delete(controls));
+              try { ctx.addChild(controls); }
+              catch (error) { owners.delete(controls); controls.unload(); throw error; }
+              return () => controls.unload();
+            }
+          },
         }),
       );
     }
@@ -963,15 +991,13 @@ const processInternalEmbed = async (
   internalEmbedEl.addClass("media-embed");
   internalEmbedEl.addClass("image-embed");
 
-  attr.fwidth = internalEmbedEl.getAttribute("width")
-    ? internalEmbedEl.getAttribute("width")
-    : getDefaultWidth(plugin);
-  attr.fheight = internalEmbedEl.getAttribute("height")
-    ? internalEmbedEl.getAttribute("height")
-    : getDefaultHeight(plugin);
-  const alt = internalEmbedEl.getAttribute("alt");
-  attr.imgstyle = ["excalidraw-svg"];
-  processAltText(src.split("#")[0], alt, attr);
+  const display = getDrawingEmbedDisplay(
+    plugin, src.split("#", 1)[0], internalEmbedEl.getAttribute("alt"),
+    internalEmbedEl.getAttribute("width"), internalEmbedEl.getAttribute("height"),
+  );
+  attr.fwidth = display.width ?? "";
+  attr.fheight = display.height ?? "";
+  attr.imgstyle = [display.style ? `excalidraw-svg-${display.style}` : "excalidraw-svg"];
   const fnameParts = getEmbeddedFilenameParts(src);
   attr.fname =
     file?.path +
@@ -980,21 +1006,6 @@ const processInternalEmbed = async (
       : "");
   attr.file = file;
   return await createImageDiv(attr, false, internalEmbedEl, isRenderActive);
-};
-
-const processAltText = (
-  fname: string,
-  alt: string,
-  attr: imgElementAttributes,
-) => {
-  if (alt && !alt.startsWith(fname)) {
-    const aliasParts = parseEmbedAlias(alt);
-    attr.fwidth = aliasParts.width ?? attr.fwidth;
-    attr.fheight = aliasParts.height ?? attr.fheight;
-    if (aliasParts.style && !aliasParts.style.startsWith(fname)) {
-      attr.imgstyle = [`excalidraw-svg${`-${aliasParts.style}`}`];
-    }
-  }
 };
 
 const isTextOnlyEmbed = (internalEmbedEl: Element): boolean => {
@@ -1076,21 +1087,12 @@ const tmpObsidianWYSIWYG = async (
     return; //https://github.com/zsviczian/obsidian-excalidraw-plugin/issues/835
   }
 
-  const safeFrontmatter = getSafeFrontmatter(ctx.frontmatter);
-  if (
-    (safeFrontmatter["excalidraw-open-md"] || safeFrontmatter["excalidraw-embed-md"] || embedsMarkdown(file)) &&
-    !(internalEmbedDiv.hasClass("internal-embed") && isExplicitImageEmbed(internalEmbedDiv.getAttribute("src")))
-  ) {
-    return;
-  }
-
-  if (!plugin.settings.renderImageInHoverPreviewForMDNotes) {
-    //const isHoverPopover = internalEmbedDiv.parentElement?.hasClass("hover-popover");
-    const safeFrontmatter = getSafeFrontmatter(ctx.frontmatter);
-    const shouldOpenMD = Boolean(safeFrontmatter["excalidraw-open-md"]);
-    if (isHoverPopover && shouldOpenMD) {
-      return;
-    }
+  const frontmatter = ctx.frontmatter ? getSafeFrontmatter(ctx.frontmatter) : getCachedFrontmatter(file);
+  const isInternalEmbed = internalEmbedDiv.hasClass("internal-embed");
+  if (!isInternalEmbed) {
+    const showMarkdown = isHoverPopover ? showsMarkdownInHover(frontmatter) :
+      frontmatter["excalidraw-open-md"] || frontmatter["excalidraw-embed-md"];
+    if (showMarkdown) return;
   }
 
   //const isPrinting = Boolean(internalEmbedDiv.hasClass("print"));
@@ -1107,7 +1109,7 @@ const tmpObsidianWYSIWYG = async (
   const markdownEmbed = internalEmbedDiv.hasClass("markdown-embed");
   const markdownReadingView = isPrinting || isMarkdownReadingMode; //internalEmbedDiv.hasClass("markdown-reading-view")
   if (
-    !internalEmbedDiv.hasClass("internal-embed") &&
+    !isInternalEmbed &&
     (markdownEmbed || markdownReadingView)
   ) {
     if (isPrinting) {
@@ -1223,7 +1225,17 @@ const tmpObsidianWYSIWYG = async (
   //over rendering when it is genuinely an Excalidraw drawing; otherwise leave the
   //embed alone so Obsidian's native renderer can display it.
   //https://github.com/zsviczian/obsidian-excalidraw-plugin/issues/2292
-  const embedTargetFile = resolveEmbedTarget(internalEmbedDiv.getAttribute("src"), ctx.sourcePath);
+  const embedSrc = internalEmbedDiv.getAttribute("src");
+  const linkPath = embedSrc?.split("#")[0] ?? "";
+  // A drawing's postprocessor runs with that drawing as sourcePath, while a
+  // relative src on its outer embed belongs to the containing note. Obsidian has
+  // already resolved this context. Do not resolve that relative path a second
+  // time from the drawing's folder. Match its filename to keep unrelated native
+  // images in hybrid notes on their normal rendering path.
+  const contextDrawing = /^\.\.?\//.test(linkPath) &&
+    linkPath.split("/").at(-1).replace(/\.md$/i, "").toLowerCase() ===
+      file.path.split("/").at(-1).replace(/\.md$/i, "").toLowerCase();
+  const embedTargetFile = contextDrawing ? file : resolveEmbedTarget(embedSrc, ctx.sourcePath);
   if (
     !embedTargetFile ||
     !(embedTargetFile instanceof TFile) ||
@@ -1231,6 +1243,8 @@ const tmpObsidianWYSIWYG = async (
   ) {
     return;
   }
+  const targetFrontmatter = embedTargetFile === file ? frontmatter : getCachedFrontmatter(embedTargetFile);
+  if (targetFrontmatter["excalidraw-embed-md"] && !isExplicitImageEmbed(embedSrc)) return;
 
   const currentPlugin = plugin;
   await renderMarkdownEmbed(el, internalEmbedDiv, ctx, {
@@ -1299,10 +1313,10 @@ export const markdownPostProcessor = async (
     containerEl && getParentOfClass(containerEl, "hover-popover"),
   );
   const safeFrontmatter = getSafeFrontmatter(ctx.frontmatter);
-  const isPreview =
-    isHoverPopover &&
-    Boolean(safeFrontmatter["excalidraw-open-md"]) &&
-    !plugin.settings.renderImageInHoverPreviewForMDNotes;
+  const isInternalEmbed = Boolean(containerEl?.closest(".internal-embed"));
+  const isMarkdownHover = isHoverPopover && !isInternalEmbed && showsMarkdownInHover(
+    ctx.frontmatter ? safeFrontmatter : getCachedFrontmatter(vault.getFileByPath(ctx.sourcePath)),
+  );
 
   //tmpObsidianWYSIWYG only knows how to handle the frontmatter/area-ref section that
   //renders this drawing's own preview. When this section contains real embeds of its
@@ -1325,7 +1339,7 @@ export const markdownPostProcessor = async (
     return;
   }
 
-  if (!isPreview && embeddedItems.length === 0) {
+  if (!isMarkdownHover && embeddedItems.length === 0) {
     if (isFrontmatter) {
       docIDs.add(ctx.docId);
     } else {
@@ -1353,8 +1367,10 @@ export const markdownPostProcessor = async (
   //transcluded text element or some other transcluded content inside the Excalidraw file
   //in reading mode these elements should be hidden
   const excalidrawFile = Boolean(safeFrontmatter["excalidraw-plugin"]);
-  if (!(isPreview || isMarkdownReadingMode || isPrinting) && excalidrawFile) {
-    if (!(safeFrontmatter["excalidraw-open-md"] || safeFrontmatter["excalidraw-embed-md"])) {
+  if (!(isMarkdownReadingMode || isPrinting) && excalidrawFile) {
+    const showMarkdown = isMarkdownHover || safeFrontmatter["excalidraw-embed-md"] ||
+      (!isInternalEmbed && !isHoverPopover && safeFrontmatter["excalidraw-open-md"]);
+    if (!showMarkdown) {
       setElementDisplay(el, "none");
       return;
     }
@@ -1463,19 +1479,18 @@ const legacyExcalidrawPopoverObserverFn: MutationCallback = (m) => {
       return;
     }
 
-    const div = createDiv("", (el) => {
-      el.appendChild(img);
-      el.setAttribute("src", file.path);
-      el.onClickEvent((ev) => {
-        ev.stopImmediatePropagation();
-        const src = el.getAttribute("src");
-        if (src) {
-          plugin.openDrawing(
-            vault.getFileByPath(src),
-            linkClickModifierType(ev),
-          );
-        } //.ctrlKey||ev.metaKey);
-      });
+    const div = img.ownerDocument.adoptNode(createDiv());
+    div.appendChild(img);
+    div.setAttribute("src", file.path);
+    div.onClickEvent((ev) => {
+      ev.stopImmediatePropagation();
+      const src = div.getAttribute("src");
+      if (src) {
+        plugin.openDrawing(
+          vault.getFileByPath(src),
+          linkClickModifierType(ev),
+        );
+      } //.ctrlKey||ev.metaKey);
     });
     node.appendChild(div);
   });

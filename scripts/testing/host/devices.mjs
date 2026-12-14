@@ -9,16 +9,20 @@ import {
   acquireDebuggerSession,
   unexpectedConsoleErrors,
 } from "./debuggerSession.mjs";
-import { deviceProfiles } from "./deviceProfiles.mjs";
+import { deviceProfiles, touchWorkflowProfiles } from "./deviceProfiles.mjs";
 import { writeReportFiles } from "../reportFiles.mjs";
 import { waitForNativeReady } from "./hostReadiness.mjs";
 import { mainWindowExpression, restoreDeviceState } from "./deviceRecovery.mjs";
 import { runBehaviorMatrix } from "./behaviorMatrix.mjs";
 import { runKplexOntologyScenario } from "./kplexOntology.mjs";
 import { runEmbedControlsScenario } from "./embedControls.mjs";
+import { runFrameSemanticsScenario } from "./frameSemantics.mjs";
+import { runIssueRegressionsScenario, runMobileWorkspaceReload } from "./issueRegressions.mjs";
 import {acquireBrowserDiagnostics,classifyCLIErrorText,splitWindowErrors} from './browserDiagnostics.mjs';
 import { constrainedViewportMetrics, viewportInput } from "./deviceViewport.mjs";
 import { retryReadOnly } from "./readOnlyTransport.mjs";
+import { exerciseTouchWorkflows } from "./touchWorkflows.mjs";
+import { nativeKeyboardInput } from "./nativeKeyboard.mjs";
 
 /** The caller owns the application-session lock and exact build staging. */
 export async function runDeviceMatrix({
@@ -33,6 +37,9 @@ export async function runDeviceMatrix({
   featureCases,
   kplexOntology = false,
   embedControls = false,
+  frameSemantics = false,
+  issueRegressions = false,
+  touchInvestigations = false,
 }) {
   reportDir = resolve(reportDir);
   const target = validateTarget({
@@ -121,6 +128,9 @@ export async function runDeviceMatrix({
         currentMobile = profile.mobile;
         await ready();
       }
+      if (issueRegressions && profile.id === "phone-portrait-light") {
+        report.tests.push(...await runMobileWorkspaceReload({ cli, drawingPath: path }));
+      }
       evaluate(
         `(()=>{const theme=${JSON.stringify(profile.theme === "dark" ? "obsidian" : "moonstone")};if(app.vault.getConfig('theme')!==theme)app.changeTheme(theme);return JSON.stringify(true);})()`,
       );
@@ -137,11 +147,14 @@ export async function runDeviceMatrix({
         "method=Emulation.setTouchEmulationEnabled",
         `params=${JSON.stringify({ enabled: profile.input === "touch", maxTouchPoints: profile.input === "touch" ? 5 : 1 })}`,
       );
+      const executeDevice = new Function(`return async function(c,path,fixture,profile){
+        return (${exerciseDevice.toString()})(c,path,fixture,profile,${exerciseTouchWorkflows.toString()});
+      }`)();
       const result = await runInAppTask({
         cli,
-        execute: exerciseDevice,
-        args: [path, fixture, profile],
-        timeoutMs: 60_000,
+        execute: executeDevice,
+        args: [path, fixture, { ...profile, touchWorkflows: touchWorkflowProfiles.includes(profile.id), touchInvestigations, shortcutModifier: process.platform === "darwin" ? 4 : 2 }],
+        timeoutMs: 240_000,
         onRequest: (request) => {
           if (
             request.method === "resize-editor" &&
@@ -168,15 +181,16 @@ export async function runDeviceMatrix({
           }
           if (
             request.method !== "cdp" ||
-            !["Input.dispatchMouseEvent", "Input.dispatchTouchEvent"].includes(
+            !["Input.dispatchMouseEvent", "Input.dispatchTouchEvent", "Input.dispatchKeyEvent"].includes(
               request.params.method,
             )
           )
             throw Error("Unexpected device input request");
+          const { method, params } = request.params;
           cli(
             "dev:cdp",
-            "method=" + request.params.method,
-            "params=" + JSON.stringify(viewportInput(request.params.method,request.params.params,viewportMetrics?.scale ?? 1)),
+            "method=" + method,
+            "params=" + JSON.stringify(viewportInput(method, method === "Input.dispatchKeyEvent" ? nativeKeyboardInput(params) : params, viewportMetrics?.scale ?? 1)),
           );
           return { dispatched: true };
         },
@@ -211,6 +225,18 @@ export async function runDeviceMatrix({
         embeds = await runEmbedControlsScenario({ cli, drawingPath: path, contexts: [profile.id.startsWith("phone-") ? "phone" : "tablet"], inputMode: "touch", viewportScale: viewportMetrics?.scale ?? 1 });
         report.tests.push(...embeds.tests);
       }
+      let frames;
+      if (frameSemantics && ["phone-portrait-light", "tablet-portrait-full-light"].includes(profile.id)) {
+        frames = await runFrameSemanticsScenario({ cli, drawingPath: path, contexts: [profile.id.startsWith("phone-") ? "phone" : "tablet"], inputMode: "touch", viewportScale: viewportMetrics?.scale ?? 1 });
+        report.tests.push(...frames.tests);
+      }
+      let issues;
+      if (issueRegressions && ["phone-portrait-light", "tablet-portrait-full-light"].includes(profile.id)) {
+        issues = await runIssueRegressionsScenario({
+          cli, drawingPath: path, id: profile.id.startsWith("phone-") ? "phone" : "tablet", viewportScale: viewportMetrics?.scale ?? 1,
+        });
+        report.tests.push(...issues.tests);
+      }
       // Clearing viewport emulation resizes the real host again. Include that
       // teardown in the quiet/error gate before starting the next profile.
       if (viewportMetrics) {cli("dev:cdp", "method=Emulation.clearDeviceMetricsOverride", "params={}");viewportMetrics=null;}
@@ -220,21 +246,25 @@ export async function runDeviceMatrix({
         ...(workflows?.consoleErrors || []),
         ...(ontology?.consoleErrors || []),
         ...(embeds?.consoleErrors || []),
+        ...(frames?.consoleErrors || []),
+        ...(issues?.consoleErrors || []),
       ];
       const unexpected = unexpectedConsoleErrors(errors, expectedConsoleErrors),
         windowErrorText = cli("dev:errors").trim();
       const windowEvents=browserSession.read(),classified=splitWindowErrors(windowEvents),cliErrors=classifyCLIErrorText(windowErrorText);
       const errorGatePassed =
         unexpected.length === 0 &&
-        classified.unexpected.length===0 && cliErrors.unexpected.length===0 && browserIdle.status==='passed' && (!workflows||workflows.status==='passed') && (!ontology||ontology.status==='passed') && (!embeds||embeds.status==='passed');
+        classified.unexpected.length===0 && cliErrors.unexpected.length===0 && browserIdle.status==='passed' && (!workflows||workflows.status==='passed') && (!ontology||ontology.status==='passed') && (!embeds||embeds.status==='passed') && (!frames||frames.status==='passed') && (!issues||issues.status==='passed');
       browserSession.dispose();browserSession=null;
       if(debuggerSession.transportDiagnostics?.length)report.transportDiagnostics.push(...debuggerSession.transportDiagnostics.map(item=>({profile:profile.id,...item})));
       debuggerSession.dispose();
       debuggerSession = null;
+      const { workflowTests, ...device } = result;
+      report.tests.push(...(workflowTests || []));
       report.tests.push({
         testId: "native:device:" + profile.id,
         featureIds: ["P07", "P08"],
-        ...result,
+        ...device,
         viewportTransport: viewportEmulated ? "CDP viewport fitted to constrained display" : "native window",
         nativeViewport,
         status: errorGatePassed ? "passed" : "failed",
@@ -308,7 +338,7 @@ export async function runDeviceMatrix({
   return report;
 }
 
-async function exerciseDevice(c, path, fixture, profile) {
+async function exerciseDevice(c, path, fixture, profile, exerciseTouchWorkflows) {
   const p = app.plugins.plugins["obsidian-excalidraw-plugin"],
     doc = app.workspace.containerEl.ownerDocument;
   await c.waitFor(
@@ -328,6 +358,8 @@ async function exerciseDevice(c, path, fixture, profile) {
       "phoneUIMode",
       "penModeSingleFingerPanning",
       "pasteCodeBlockAs",
+      "pinnedScripts",
+      "dynamicStyling",
     ].map((key) => [key, p.settings[key]]),
   );
   const desktopMode = localStorage.getItem("excalidraw.desktopUIMode");
@@ -371,6 +403,8 @@ async function exerciseDevice(c, path, fixture, profile) {
     profile.mode === "mobile" ? "compact" : profile.mode;
   p.settings.phoneUIMode = profile.boundary ? "mobile" : profile.mode;
   p.settings.penModeSingleFingerPanning = false;
+  p.settings.pinnedScripts = ["Scripts/Toolbar Probe.md"];
+  p.settings.dynamicStyling = "colorful";
   const leaf = app.workspace.getLeaf("tab");
   c.defer(async () => {
     await leaf.setViewState({ type: "empty", state: {} });
@@ -533,7 +567,8 @@ async function exerciseDevice(c, path, fixture, profile) {
       if (profile.mode === "tray")
         return (
           root.classList.contains("excalidraw--tray") &&
-          !!view.containerEl.querySelector(".App-top-bar")
+          !!view.containerEl.querySelector(".exc-region-top-center .App-toolbar-container") &&
+          !!view.containerEl.querySelector(".exc-region-bottom-left .main-menu-trigger")
         );
       if (profile.mode === "compact")
         return !!compact && compact.getBoundingClientRect().width > 0;
@@ -657,11 +692,90 @@ async function exerciseDevice(c, path, fixture, profile) {
     (app.isMobile === true) === profile.mobile,
     "Narrow desktop/mobile mode confused",
   );
-  // #3000: full/compact footer controls also run on applicable tablet layouts.
-  // Phone/tray chrome does not render this footer; its existing tool checks above
-  // remain required rather than treating it as a physical mobile Zen test.
+  const tap = async (control) => {
+    const bounds = rect(control);
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    check(bounds.width > 0 && bounds.height > 0 && bounds.x >= 0 &&
+      bounds.y >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight &&
+      control.contains(doc.elementFromPoint(x, y)), "Toolbar control clipped or covered");
+    if (profile.input === "mouse") await input("mouseMoved", x, y);
+    await input(profile.input === "touch" ? "touchStart" : "mousePressed", x, y);
+    await input(profile.input === "touch" ? "touchEnd" : "mouseReleased", x, y);
+    return bounds;
+  };
+  const menuSelector = '[role="button"][aria-label="Obsidian Tools Panel"]';
+  await c.waitFor(() => view.containerEl.querySelector(menuSelector), "Obsidian tools button");
+  const obsidianMenu = view.containerEl.querySelector(menuSelector);
+  const hostRail = obsidianMenu.closest(".exc-region-top-right-host-slot, .tray-misc-tools-container, .mobile-misc-tools-container, .excalidraw-ui-top-right");
+  check(hostRail, "Host toolbar mounted outside its layout slot");
+  const isToolsPanelVisible = () => {
+    const panel = view.containerEl.querySelector(".excalidraw-toolsPanel-island");
+    return panel?.getClientRects().length > 0;
+  };
+  const wasOpen = isToolsPanelVisible();
+  const obsidianControl = await tap(obsidianMenu);
+  await c.waitFor(() => isToolsPanelVisible() !== wasOpen, "Obsidian Tools Panel toggles");
+  if (!wasOpen) {
+    await tap(obsidianMenu);
+    await c.waitFor(() => !isToolsPanelVisible(), "Obsidian Tools Panel closes");
+  }
+  p.settings.pinnedScripts = ["Scripts/Toolbar Probe.md"];
+  view.updatePinnedScripts();
+  let pinnedScript;
+  await c.waitFor(() => {
+    pinnedScript = hostRail.querySelector('label.ToolIcon_size_medium:not([role]) svg.lucide-settings')?.closest("label");
+    return pinnedScript?.getBoundingClientRect().width > 0;
+  }, "Owned pinned script button is rendered and measurable");
+  const pinnedControl = await tap(pinnedScript);
+  await c.waitFor(() => view.containerEl.dataset.toolbarProbe === "ran", "Pinned script runs from the toolbar");
+  const paletteKey = "--island-bg-color";
+  const oldPalette = api.getAppState().dynamicStyle[paletteKey];
+  api.updateScene({ appState: { viewBackgroundColor: "#87aec1" }, captureUpdate: "NEVER" });
+  await c.waitFor(() => {
+    const palette = api.getAppState().dynamicStyle[paletteKey];
+    return palette && palette !== oldPalette &&
+      doc.defaultView.getComputedStyle(hostRail).getPropertyValue(paletteKey).trim() === palette;
+  }, "Host toolbar inherits the new drawing palette");
+  const hostControls = { obsidian: obsidianControl, pinned: pinnedControl, palette: api.getAppState().dynamicStyle[paletteKey] };
+  if (api.getEditorInterface().formFactor === "phone") {
+    const library = view.containerEl.querySelector(".sidebar-trigger__label-element");
+    check(library?.parentElement === hostRail, "Stencil library is outside the wrapping phone toolbar");
+    const crowded = profile.id === "phone-portrait-light" || profile.id === "phone-landscape-light";
+    try {
+      if (crowded) {
+        const pins = Array(24).fill(p.settings.pinnedScripts[0]);
+        api.updateScene({ appState: { pinnedScripts: pins }, captureUpdate: "NEVER" });
+        await c.waitFor(() => {
+          const positions = [...hostRail.querySelectorAll("label.ToolIcon")].map(control => rect(control).y);
+          return positions.length >= pins.length && new Set(positions).size > 1;
+        }, "phone toolbar wraps with a long list of pinned scripts");
+        const bounds = rect(hostRail);
+        const buttons = [...hostRail.children].map(rect).filter(button => button.width > 0);
+        const lastRowTop = Math.max(...buttons.map(button => button.y));
+        const lastRow = buttons.filter(button => Math.abs(button.y - lastRowTop) < 1);
+        const rowLeft = Math.min(...lastRow.map(button => button.x));
+        const rowRight = Math.max(...lastRow.map(button => button.right));
+        check(Math.abs(rowLeft + rowRight - bounds.x - bounds.right) < 2,
+          "The last phone toolbar row is off center");
+        await c.requestHost("screenshot", { id: profile.id });
+      }
+      check(Math.abs(rect(library).y - rect(obsidianMenu).y) < 1, "Stencil library is isolated from the first row of phone controls");
+      hostControls.library = await tap(library);
+      await c.waitFor(() => api.getAppState().openSidebar?.name === "default", "Stencil library opens with touch");
+      const closeSelector = '.default-sidebar [data-testid="sidebar-close"]';
+      await c.waitFor(() => view.containerEl.querySelector(closeSelector), "Stencil library close button");
+      await tap(view.containerEl.querySelector(closeSelector));
+      await c.waitFor(() => !api.getAppState().openSidebar, "Stencil library closes with touch");
+    } finally {
+      api.updateScene({ appState: { pinnedScripts: p.settings.pinnedScripts, openSidebar: null }, captureUpdate: "NEVER" });
+    }
+  }
+
+  // #3000: the shared desktop footer controls also run on applicable tablet layouts.
+  // Phone chrome uses a separate footer.
   let zenControls = { footer: false };
-  if (profile.mode !== "tray" && api.getEditorInterface().formFactor !== "phone") {
+  if (api.getEditorInterface().formFactor !== "phone") {
     const root = view.containerEl.querySelector(".excalidraw");
     const originalRootDirection = root.getAttribute("dir"), originalDocumentDirection = doc.documentElement.getAttribute("dir");
     const variants = [];
@@ -673,7 +787,7 @@ async function exerciseDevice(c, path, fixture, profile) {
           const exit = view.containerEl.querySelector(".disable-zen-mode--visible");
           return exit && doc.defaultView.getComputedStyle(exit).visibility === "visible" && Number(doc.defaultView.getComputedStyle(exit).opacity) > 0.99;
         }, "device Zen exit control");
-        const exit = view.containerEl.querySelector(".disable-zen-mode--visible"), zoom = view.containerEl.querySelector(".reset-zoom-button");
+        const exit = view.containerEl.querySelector(".disable-zen-mode--visible"), zoom = view.containerEl.querySelector(".zoom-menu-trigger, .reset-zoom-button");
         check(zoom, "Device Zen zoom indicator missing");
         const a = rect(exit), b = rect(zoom), editor = rect(root);
         check(!(Math.min(a.right, b.right) - Math.max(a.x, b.x) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 1), "Device Zen controls overlap");
@@ -691,7 +805,12 @@ async function exerciseDevice(c, path, fixture, profile) {
           await input(profile.input === "touch" ? "touchStart" : "mousePressed", x, y);
           await input(profile.input === "touch" ? "touchEnd" : "mouseReleased", x, y);
         };
-        await tap(zoom); await c.waitFor(() => { c.observations.zenZoom = { zoom: api.getAppState().zoom.value, constraints: api.getAppState().scrollConstraints }; return api.getAppState().zoom.value === 1; }, "device Zen zoom action");
+        await tap(zoom);
+        if (zoom.classList.contains("zoom-menu-trigger")) {
+          await c.waitFor(() => doc.querySelector('[data-testid="zoom-menu-resetZoom"]'), "device Zen zoom menu");
+          await tap(doc.querySelector('[data-testid="zoom-menu-resetZoom"]'));
+        }
+        await c.waitFor(() => { c.observations.zenZoom = { zoom: api.getAppState().zoom.value, constraints: api.getAppState().scrollConstraints }; return api.getAppState().zoom.value === 1; }, "device Zen zoom action");
         await tap(exit); await c.waitFor(() => !api.getAppState().zenModeEnabled, "device Zen exit action");
         variants.push({ direction, exit: a, zoom: b });
       }
@@ -739,12 +858,16 @@ async function exerciseDevice(c, path, fixture, profile) {
   check((await view.saveWithOutcome()).status === "persisted", "Device code image did not save");
   check((await p.ea.getSceneFromFile(file)).elements.some(element => element.id === codeImage.id), "Device code image missing from disk");
   await c.requestHost("screenshot", { id: profile.id });
+  if (profile.touchWorkflows) await exerciseTouchWorkflows(c, { path, fixture, profile, p, doc, leaf, view, api, tap, obsidianMenu, isToolsPanelVisible, check, codeImage });
   return {
+    workflowTests: c.tests,
     assertions: [
       "actual Obsidian mobile/desktop mode",
       "measured editor classification",
       "actual host and drawing theme",
       "visible uncovered tool",
+      "Obsidian tools and pinned script controls are reachable and actionable",
+      "host toolbar inherits the drawing palette after a canvas color change",
       "trusted pointer selects and draws",
       "device edit saves to disk",
       "applicable Zen footer controls do not overlap and accept trusted input",
@@ -766,6 +889,7 @@ async function exerciseDevice(c, path, fixture, profile) {
       maxTouchPoints: navigator.maxTouchPoints,
       coarsePointer: matchMedia("(pointer: coarse)").matches,
       events,
+      hostControls,
       zenControls,
       codeFormat,
     },

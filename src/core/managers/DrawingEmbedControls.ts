@@ -1,10 +1,12 @@
-import { Component, MarkdownRenderChild, Notice, setIcon, setTooltip } from "obsidian";
+import { Component, MarkdownRenderChild, Menu, Notice, setIcon, setTooltip } from "obsidian";
+import { getEmbeddedFilenameParts } from "src/utils/embeddedFilenameParts";
 import { getEmbedDimensions, rewriteEmbedDimensions } from "../editor/embedDimensions";
 import type { DrawingEmbedActions, EmbedSourceBinding } from "src/types/drawingEmbedTypes";
 import { DrawingEmbedPreviewModal } from "src/shared/Dialogs/DrawingEmbedPreviewModal";
 import { t } from "src/lang/helpers";
 import { removeStyle, setStyle } from "src/utils/styleUtils";
-import { labelDrawingEmbedControl } from "./drawingEmbedActions";
+import { labelDrawingEmbedControl, type DrawingEmbedToolbarVisibility } from "./drawingEmbedActions";
+import { DrawingEmbedPaddingControl } from "./DrawingEmbedPaddingControl";
 
 interface ResizeGesture {
   owner: Component;
@@ -19,20 +21,31 @@ interface ResizeGesture {
   min: number;
 }
 
+const toolbarStyles = [
+  "--excalidraw-embed-toolbar-width",
+  "--excalidraw-embed-toolbar-row-width",
+  "--excalidraw-embed-toolbar-right",
+  "--excalidraw-embed-control-top",
+];
+
 /** Controls belong to the generated preview frame, never CodeMirror's widget root. */
 export class DrawingEmbedControls extends MarkdownRenderChild {
-  private toolbar: HTMLElement;
+  private toolbar: HTMLElement | null = null;
+  private toolbarOwner: Component | null = null;
   private handle: HTMLButtonElement | null = null;
   private visual: HTMLElement | SVGElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private gesture: ResizeGesture | null = null;
   private active = false;
   private modals = new Set<DrawingEmbedPreviewModal>();
+  private padding: DrawingEmbedPaddingControl | null = null;
+  private frameMenu: Menu | null = null;
 
   constructor(
     frame: HTMLElement,
     private readonly actions: DrawingEmbedActions,
     private readonly source?: EmbedSourceBinding,
+    private readonly toolbarVisibility?: DrawingEmbedToolbarVisibility,
   ) {
     super(frame);
   }
@@ -40,35 +53,18 @@ export class DrawingEmbedControls extends MarkdownRenderChild {
   /** Attach once; visual replacement only remounts the existing owned controls. */
   onload(): void {
     this.active = true;
-    const frame = this.containerEl, doc = frame.ownerDocument, win = doc.defaultView;
+    const frame = this.containerEl, win = frame.ownerDocument.defaultView;
     frame.addClass("excalidraw-embed-controls-frame");
-    this.toolbar = frame.createDiv({ cls: "excalidraw-embed-toolbar", attr: { role: "toolbar" } });
-    labelDrawingEmbedControl(this.toolbar, t("EMBED_ACTIONS"));
-    // Native table cells also handle compatibility mouse/touch events. A
-    // toolbar press must not activate the cell editor underneath our action.
-    this.registerDomEvent(this.toolbar, "mousedown", event => event.stopPropagation());
-    this.registerDomEvent(this.toolbar, "touchstart", event => event.stopPropagation());
-    const button = (action: string, icon: string, label: string, callback: (event: MouseEvent) => void) => {
-      const element = this.toolbar.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": label, "data-excalidraw-embed-action": action } });
-      setIcon(element, icon);
-      if (action === "preview") labelDrawingEmbedControl(element, label);
-      else setTooltip(element, label);
-      this.registerDomEvent(element, "pointerdown", event => event.stopPropagation());
-      this.registerDomEvent(element, "click", event => { event.preventDefault(); event.stopPropagation(); callback(event); });
-      return element;
-    };
-    button("preview", "expand", t("EMBED_PREVIEW_TITLE"), event => {
-      if (!this.current()) return;
-      const opener = event.currentTarget as HTMLElement;
-      const modal = new DrawingEmbedPreviewModal(this.actions.app, this.actions, opener, () => this.modals.delete(modal));
-      this.modals.add(modal); modal.open();
-    });
-    const open = button("open", "pencil", this.actions.getOpenTooltip(), event => { if (this.current()) this.actions.openDrawing(event); });
-    this.registerDomEvent(open, "pointerenter", () => setTooltip(open, this.actions.getOpenTooltip()));
-    this.registerDomEvent(open, "focus", () => setTooltip(open, this.actions.getOpenTooltip()));
+    if (this.toolbarVisibility) {
+      this.register(this.toolbarVisibility.subscribe(visible => {
+        if (visible) this.mountToolbar();
+        else this.unmountToolbar();
+        this.placeToolbar();
+      }));
+    } else {
+      this.mountToolbar();
+    }
     if (this.source) {
-      button("edit", "code-2", t("EMBED_EDIT_SOURCE"), () => { if (!this.source.select()) this.changed(); });
-      button("reset", "rotate-ccw", t("EMBED_RESET_SIZE"), () => this.reset());
       this.handle = frame.createEl("button", { cls: "excalidraw-embed-resize-handle clickable-icon", attr: { type: "button", "aria-label": t("EMBED_RESIZE"), "data-excalidraw-embed-action": "resize" } });
       labelDrawingEmbedControl(this.handle, t("EMBED_RESIZE"));
       this.registerDomEvent(this.handle, "pointerdown", event => this.pointerStart(event));
@@ -105,6 +101,86 @@ export class DrawingEmbedControls extends MarkdownRenderChild {
     this.refresh();
   }
 
+  private mountToolbar(): void {
+    if (this.toolbar) return;
+    const frame = this.containerEl, doc = frame.ownerDocument;
+    const toolbar = this.toolbar = frame.createDiv({ cls: "excalidraw-embed-toolbar", attr: { role: "toolbar" } });
+    if (this.handle?.parentElement === frame) frame.insertBefore(toolbar, this.handle);
+    const owner = this.toolbarOwner = new Component();
+    owner.load();
+    labelDrawingEmbedControl(toolbar, t("EMBED_ACTIONS"));
+    // Native table cells also handle compatibility mouse/touch events. A
+    // toolbar press must not activate the cell editor underneath our action.
+    owner.registerDomEvent(toolbar, "mousedown", event => event.stopPropagation());
+    owner.registerDomEvent(toolbar, "touchstart", event => event.stopPropagation());
+    const button = (action: string, icon: string, label: string, callback: (event: MouseEvent) => void) => {
+      const element = toolbar.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": label, "data-excalidraw-embed-action": action } });
+      setIcon(element, icon);
+      if (action === "preview") labelDrawingEmbedControl(element, label);
+      else setTooltip(element, label);
+      owner.registerDomEvent(element, "pointerdown", event => event.stopPropagation());
+      owner.registerDomEvent(element, "click", event => { event.preventDefault(); event.stopPropagation(); callback(event); });
+      return element;
+    };
+    button("preview", "expand", t("EMBED_PREVIEW_TITLE"), event => {
+      if (!this.current()) return;
+      const opener = event.currentTarget as HTMLElement;
+      const modal = new DrawingEmbedPreviewModal(this.actions.app, this.actions, opener, () => this.modals.delete(modal));
+      this.modals.add(modal); modal.open();
+    });
+    const open = button("open", "pencil", this.actions.getOpenTooltip(), event => { if (this.current()) this.actions.openDrawing(event); });
+    owner.registerDomEvent(open, "pointerenter", () => setTooltip(open, this.actions.getOpenTooltip()));
+    owner.registerDomEvent(open, "focus", () => setTooltip(open, this.actions.getOpenTooltip()));
+    if (this.source) {
+      if (this.actions.frames?.length && this.source.replaceFrame) {
+        const picker = button("frame", "scan-eye", t("FRAME_PICK"), () => {
+          if (!this.current()) return;
+          this.padding?.close(false); this.finish(false); this.frameMenu?.hide();
+          const menu = this.frameMenu = new Menu(); menu.setUseNativeMenu(false);
+          const parts = getEmbeddedFilenameParts(this.actions.target), ref = parts.blockref ?? parts.sectionref;
+          const choose = (reference: string | null) => { if (!this.current() || !this.source.replaceFrame(reference)) this.changed(); };
+          menu.addItem(item => item.setTitle(t("FRAME_DEFAULT")).setChecked(!parts.hasBlockref && !parts.hasSectionref || ref === "as-image").onClick(() => choose(null)));
+          menu.addItem(item => item.setTitle(t("FRAME_WHOLE")).setChecked(parts.hasFrameref && ref === "").onClick(() => choose("")));
+          menu.addSeparator();
+          for (const frame of this.actions.frames) {
+            const label = frame.name?.trim() ? frame.name : `${t(frame.marker ? "FRAME_UNNAMED_MARKER" : "FRAME_UNNAMED")} (${frame.id})`;
+            menu.addItem(item => item.setTitle(label).setChecked((parts.hasFrameref || parts.hasClippedFrameref) && (ref === frame.id || ref === frame.name)).onClick(() => choose(frame.reference)));
+          }
+          menu.onHide(() => { if (this.frameMenu === menu) this.frameMenu = null; });
+          const bounds = picker.getBoundingClientRect(); menu.showAtPosition({ x: bounds.left, y: bounds.bottom }, doc);
+        });
+      }
+      if (this.actions.padding && this.source.replacePadding) {
+        const area = getEmbeddedFilenameParts(this.actions.target).hasArearef;
+        const padding = button("padding", area ? "square-dot" : "box-select", t(area ? "PREVIEW_AREA_EXPANSION" : "PREVIEW_OUTER_PADDING"), () => {
+          if (this.padding) { this.padding.close(true); return; }
+          if (!this.current()) return;
+          this.finish(false);
+          this.padding = new DrawingEmbedPaddingControl(frame, padding, this.actions, this.source, () => { this.padding = null; });
+          this.padding.load();
+        });
+        padding.setAttribute("aria-haspopup", "dialog");
+        padding.setAttribute("aria-expanded", "false");
+      }
+      button("edit", "code-2", t("EMBED_EDIT_SOURCE"), () => { if (!this.source.select()) this.changed(); });
+      button("reset", "rotate-ccw", t("EMBED_RESET_SIZE"), () => this.reset());
+    }
+  }
+
+  private unmountToolbar(): void {
+    if (!this.toolbar) return;
+    this.toolbarOwner?.unload();
+    this.toolbarOwner = null;
+    this.padding?.close(false);
+    this.frameMenu?.hide(); this.frameMenu = null;
+    for (const modal of [...this.modals]) modal.close();
+    this.modals.clear();
+    this.toolbar.remove();
+    this.toolbar = null;
+    this.containerEl.removeClass("excalidraw-embed-controls-below");
+    removeStyle(this.containerEl, toolbarStyles);
+  }
+
   private current(): boolean {
     return this.active && this.containerEl.isConnected && this.actions.isCurrent() && (!this.source || this.source.isCurrent());
   }
@@ -122,38 +198,52 @@ export class DrawingEmbedControls extends MarkdownRenderChild {
       if (visual) this.resizeObserver?.observe(visual);
     }
     if (!image) return;
-    if (this.toolbar.parentElement !== this.containerEl) this.containerEl.append(this.toolbar);
+    if (this.toolbar && this.toolbar.parentElement !== this.containerEl) {
+      this.containerEl.insertBefore(this.toolbar, this.handle?.parentElement === this.containerEl ? this.handle : null);
+    }
     if (this.handle && this.handle.parentElement !== this.containerEl) this.containerEl.append(this.handle);
     this.placeToolbar();
   }
 
   private placeToolbar(): void {
     const frame = this.containerEl;
-    if (!this.active || !frame.isConnected) return;
+    if (!this.active || !frame.isConnected || (!this.toolbar && !this.handle)) return;
     let visual = this.visual?.getBoundingClientRect() ?? frame.getBoundingClientRect();
-    const editor = frame.closest(".cm-scroller, .markdown-preview-view");
-    const top = editor?.getBoundingClientRect().top ?? 0;
-    // Obsidian's image widget uses contain: paint. Keep the normal toolbar
-    // inside its image; small previews need an in-flow row below instead.
-    const right = frame.closest(".cm-content, .markdown-preview-view")?.getBoundingClientRect().right ?? frame.ownerDocument.defaultView.innerWidth;
-    setStyle(frame, { "--excalidraw-embed-toolbar-width": `${Math.max(44, right - visual.left - 8)}px` });
-    const toolbar = this.toolbar.getBoundingClientRect();
-    frame.toggleClass("excalidraw-embed-controls-below", visual.width < toolbar.width + 8 || visual.height < toolbar.height + 8);
-    // Switching to/from an in-flow row changes the frame's height immediately.
+    if (this.toolbar) {
+      const win = frame.ownerDocument.defaultView;
+      const column = frame.closest(".cm-content, .markdown-preview-view")?.getBoundingClientRect();
+      const right = column?.right ?? win.innerWidth;
+      // Touch controls are always visible, and CodeMirror table cells can clip overlays.
+      // Ordinary inline embeds must keep the same line height as the image alone.
+      const inFlow = !!frame.closest(".cm-table-widget, .is-mobile") || win.matchMedia("(hover: none), (pointer: coarse)").matches;
+      const left = inFlow ? visual.left : (column?.left ?? 0);
+      setStyle(frame, { "--excalidraw-embed-toolbar-width": `${Math.max(44, right - left - 8)}px` });
+      const toolbar = this.toolbar.getBoundingClientRect();
+      frame.toggleClass("excalidraw-embed-controls-below", inFlow && (visual.width < toolbar.width + 8 || visual.height < toolbar.height + 8));
+      const bounds = frame.getBoundingClientRect();
+      visual = this.visual?.getBoundingClientRect() ?? bounds;
+      const top = frame.closest(".cm-scroller, .markdown-preview-view")?.getBoundingClientRect().top ?? 0;
+      const toolbarRight = Math.min(right - 4, Math.max(visual.left + toolbar.width, visual.right - 4));
+      setStyle(frame, {
+        "--excalidraw-embed-toolbar-row-width": `${toolbar.width}px`,
+        "--excalidraw-embed-toolbar-right": `${bounds.right - toolbarRight}px`,
+        "--excalidraw-embed-control-top": `${Math.max(visual.top, top) - bounds.top + 4}px`,
+      });
+    }
+    if (!this.handle) return;
     const bounds = frame.getBoundingClientRect();
     visual = this.visual?.getBoundingClientRect() ?? bounds;
-    const handle = this.handle?.getBoundingClientRect();
+    const handle = this.handle.getBoundingClientRect();
     setStyle(frame, {
-      "--excalidraw-embed-toolbar-row-width": `${toolbar.width}px`,
-      "--excalidraw-embed-toolbar-right": `${Math.max(0, bounds.right - visual.right + 4)}px`,
-      "--excalidraw-embed-control-top": `${Math.max(visual.top, top) - bounds.top + 4}px`,
-      "--excalidraw-embed-control-right": `${Math.max(0, Math.min(bounds.width - (handle?.width ?? 0), bounds.right - visual.right + 2))}px`,
-      "--excalidraw-embed-control-bottom": `${Math.max(0, Math.min(bounds.height - (handle?.height ?? 0), bounds.bottom - visual.bottom + 2))}px`,
+      "--excalidraw-embed-control-right": `${Math.max(0, Math.min(bounds.width - handle.width, bounds.right - visual.right + 2))}px`,
+      "--excalidraw-embed-control-bottom": `${Math.max(0, Math.min(bounds.height - handle.height, bounds.bottom - visual.bottom + 2))}px`,
     });
   }
 
   private start(kind: ResizeGesture["kind"], x = 0, id?: number, y = 0): boolean {
     if (!this.source || !this.current() || !this.visual) return false;
+    this.padding?.close(false);
+    this.frameMenu?.hide(); this.frameMenu = null;
     this.finish(false);
     const bounds = this.visual.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) return false;
@@ -231,9 +321,10 @@ export class DrawingEmbedControls extends MarkdownRenderChild {
   /** Closing a view or replacing a frame cancels gestures and releases its dialogs. */
   onunload(): void {
     this.active = false; this.finish(false);
-    for (const modal of [...this.modals]) modal.close();
-    this.modals.clear(); this.toolbar?.remove(); this.handle?.remove();
-    this.containerEl.removeClass("excalidraw-embed-controls-frame", "excalidraw-embed-controls-below");
-    removeStyle(this.containerEl, ["--excalidraw-embed-toolbar-width", "--excalidraw-embed-toolbar-row-width", "--excalidraw-embed-toolbar-right", "--excalidraw-embed-resize-width", "--excalidraw-embed-resize-height", "--excalidraw-embed-control-top", "--excalidraw-embed-control-right", "--excalidraw-embed-control-bottom"]);
+    this.unmountToolbar();
+    this.handle?.remove(); this.handle = null;
+    this.visual = null;
+    this.containerEl.removeClass("excalidraw-embed-controls-frame");
+    removeStyle(this.containerEl, ["--excalidraw-embed-control-right", "--excalidraw-embed-control-bottom"]);
   }
 }

@@ -2,6 +2,7 @@ import {
   TFile,
   View,
   WorkspaceLeaf,
+  type WorkspaceItem,
   PluginManifest,
   Hotkey,
   TAbstractFile,
@@ -46,6 +47,8 @@ type ObsidianInternalPluginsManager = {
 
 type ObsidianSettingsManager = {
   open(): void;
+  /** Unpublished Settings window method. Guard before closing. */
+  close?(): void;
   findTabById?(tabId: string): PluginSettingTab | null;
   openTabById(tabId: string): void;
   /**
@@ -223,7 +226,15 @@ declare global {
 }
 
 declare module "obsidian" {
+  /** Conservative public SecretStorage declarations (Obsidian 1.11.4+). */
+  interface SecretStorage {
+    getSecret(id: string): string | null;
+    listSecrets(): string[];
+  }
   interface App {
+    /** Desktop shell action used by Obsidian's file navigation. */
+    showInFolder?(vaultRelativePath: string): void;
+    secretStorage?: SecretStorage;
     appId: string;
     dragManager: ObsidianDragManager;
     viewRegistry?: ObsidianViewRegistry;
@@ -324,6 +335,8 @@ declare module "obsidian" {
     tabHeaderInnerTitleEl: HTMLDivElement;
     tabHeaderInnerIconEl: HTMLDivElement;
     isVisible?(): boolean;
+    /** Used by Obsidian when reparenting a leaf between workspace containers. */
+    setDimension?(dimension: null): void;
   }
   interface WorkspaceWindowInitData {
     x?: number;
@@ -333,12 +346,19 @@ declare module "obsidian" {
     type?: string;
     children?: unknown[];
   }
+  interface WorkspaceParent {
+    /** Guarded internal reparenting operations; observed in Obsidian 1.15.1. */
+    removeChild?(child: WorkspaceItem): void;
+    insertChild?(index: number, child: WorkspaceItem): void;
+  }
   interface WorkspaceMobileDrawer {
     type?: string;
     children?: unknown[];
   }
   interface Workspace {
     floatingSplit?: WorkspaceSplit;
+    /** Requests a workspace layout refresh after guarded internal reparenting. */
+    requestResize?(): void;
     getAdjacentLeafInDirection(
       leaf: WorkspaceLeaf,
       direction: string,
@@ -425,5 +445,7 @@ declare module "obsidian" {
 
   interface Plugin {
     _loaded: boolean;
+    /** Public since Obsidian 1.16.0. Assigns a property type until plugin unload. */
+    registerPropertyType?(name: string, type: string): void;
   }
 }

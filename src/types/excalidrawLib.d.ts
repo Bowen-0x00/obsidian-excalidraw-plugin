@@ -84,6 +84,14 @@ export declare namespace ExcalidrawLib {
   const resizeMultipleElements: typeof nativeResizeMultipleElements; //ymjr
   const newElementWith: typeof nativeNewElementWith; //ymjr
   const updateBoundElements: typeof nativeUpdateBoundElements; //ymjr
+  const exportScene: typeof import("@zsviczian/excalidraw").exportScene;
+  const registerFontResolvers: typeof import("@zsviczian/excalidraw").registerFontResolvers;
+  const loadWoff2Codec: typeof import("@zsviczian/excalidraw").loadWoff2Codec;
+  const loadGoogleFontCatalog: typeof import("@zsviczian/excalidraw").loadGoogleFontCatalog;
+  const registerObsidianLocalFontMigration: typeof import("@zsviczian/excalidraw").registerObsidianLocalFontMigration;
+  const migrateObsidianLocalFontFamily: typeof import("@zsviczian/excalidraw").migrateObsidianLocalFontFamily;
+  const restoreAppState: typeof import("@zsviczian/excalidraw").restoreAppState;
+  const FontUnavailableError: typeof import("@zsviczian/excalidraw").FontUnavailableError;
   type ObsidianCommonHostUIMode = "full" | "compact" | "tray" | "mobile";
 
   type ObsidianCommonHostAdapter = Readonly<{
@@ -155,6 +163,7 @@ export declare namespace ExcalidrawLib {
       exportingFrame: ExcalidrawFrameElement | null | undefined;
       renderEmbeddables?: boolean;
       skipInliningFonts?: boolean;
+      inlineRestrictedFonts?: boolean;
     },
   ): Promise<SVGSVGElement>;
 
@@ -251,8 +260,7 @@ export declare namespace ExcalidrawLib {
     fontFamily: FontFamilyValues;
   }): FontString;
 
-  //ymjr -- Derive the family value from the customized component's declaration.
-  function getFontFamilyString({ fontFamily }: { fontFamily: ExcalidrawTextElement["fontFamily"] }): string;
+  const getFontFamilyString: typeof import("@zsviczian/excalidraw").getFontFamilyString;
 
   function getBoundTextMaxWidth(container: ExcalidrawElement): number;
 
@@ -296,6 +304,7 @@ export declare namespace ExcalidrawLib {
   ): () => void;
   const OBSIDIAN_EXCALIDRAW_HOST_PROTOCOL_VERSION: typeof import("@zsviczian/excalidraw/types/excalidraw/obsidianExcalidrawHost").OBSIDIAN_EXCALIDRAW_HOST_PROTOCOL_VERSION;
   const configureObsidianExcalidrawHost: typeof import("@zsviczian/excalidraw/types/excalidraw/obsidianExcalidrawHost").configureObsidianExcalidrawHost;
+  const Fonts: typeof import("@zsviczian/excalidraw").Fonts;
   function registerLocalFont( //ymjr
     fontMetrics: FontMetadata,
     uri: string,

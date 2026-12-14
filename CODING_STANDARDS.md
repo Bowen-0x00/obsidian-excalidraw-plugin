@@ -69,6 +69,7 @@ Follow Obsidian's **Developer Policies** and **Plugin Guidelines**. In particula
 ## DOM Styling And Visibility
 
 - Prefer Obsidian's established classes such as `mod-warning` before adding plugin-specific CSS. Consult the Obsidian CSS variables and component conventions when styling settings or dialogs.
+- When adding an action to an existing toolbar or menu, reuse the component or renderer used by its neighbors, including its styling, interaction states, and keyboard behavior. Add a variant or CSS override only when a concrete requirement needs one. Compare the new action with its neighbors at rest and in the affected desktop or mobile interactions.
 - Never use `document.createElement()`, `Document.createElement()`, or `Document.createDocumentFragment()`. Prefer Obsidian's `createEl()`, `createDiv()`, `createSpan()`, `createSvg()`, and `createFragment()` helpers, following these established patterns:
   - Create detached typed rendering elements whose owning document is irrelevant through a fragment, for example `const canvas = createFragment().createEl("canvas")` or `const image = createFragment().createEl("img")`.
   - Before creating a temporary wrapper solely for serialization, check whether the consumer accepts a `DocumentFragment` or DOM node directly. For example, `htmlToMarkdown()` accepts a fragment; clone and transform that detached tree before passing it to the consumer. Do not substitute `XMLSerializer` without verifying that its XML serialization is equivalent to the required HTML representation.
@@ -179,6 +180,29 @@ Use TSDoc as the documentation standard. It is the modern TypeScript-friendly ev
 - Settings migrations, compatibility shims, build-time tokenization code, and package-loading code should also carry clear high-signal documentation.
 - Add short module-level documentation to files whose behavior is easy to misread, such as `rollup.config.mjs`, `src/core/managers/PackageManager.ts`, migration code in `src/core/main.ts`, and the `MathjaxToSVG/` subproject.
 - Internal/private code should only be commented when the behavior is non-obvious. Avoid trivial comments.
+
+## Compatibility with other plugins requires maintainer consent
+
+Compatibility work with another plugin is out of scope by default. Once an
+agent identifies that a proposed fix would accommodate another plugin's behavior,
+it MUST explicitly ask for maintainer consent before implementing that work.
+A general request to investigate or fix an issue is not approval for plugin
+compatibility work.
+
+The consent request must name the other plugin, distinguish the confirmed core
+defect from the plugin interaction, describe the proposed accommodation, and
+explain its complexity and maintenance cost. This includes lifecycle changes,
+startup delays or retries, monkey patches, compatibility shims, fallback paths,
+and relaxed API/version requirements. Apply this control to companion-plugin
+compatibility changes as well; do not expand a supported integration's contract
+without explicit approval.
+
+Read-only triage may establish which component owns a failure. Do not presume
+that Excalidraw should compensate for another plugin that is outdated, broken,
+or incompatible with an Obsidian update. Report that boundary and prefer a fix
+in the responsible plugin unless the maintainer explicitly approves otherwise.
+Previously approved integrations are not authorization for new compatibility
+work, and this policy does not authorize removing existing integrations.
 
 ## Backward Compatibility Requirements
 
@@ -431,13 +455,14 @@ const containerEl = sceneElements.find(
 
 ## Validation requirements
 
+- Before launching validation, classify the actual behavior change and state the smallest checks that address its risk. A task label such as "upstream merge", a touched editor file, or an available full-suite command is not sufficient justification for a full profile. State the concrete broad or unresolved risk before escalating. If an oversized run exposes an unrelated failure, preserve it without expanding a localized or mechanical task into its investigation; respect the maintainer's testing limit.
 - Treat recoverable native failures as work to diagnose and resolve. Inspect the exact selected sources, locked dependencies, loaded companion versions, pending host requests, owning document/menu renderer and cleanup evidence; fix test infrastructure when it is wrong without weakening product assertions. Rebuild/deploy current workspace artifacts and rerun failed and blocked cases before returning. Preserve failed evidence. If progress actually requires human help (trust, permissions, foreground access or a safe restart), prompt the maintainer promptly instead of silently leaving the lane unfinished. Follow [native recovery](docs/OBSIDIAN_RUNTIME_TESTING.md#recovering-from-native-test-failures).
 - Every behavior-changing feature, fix or refactor must add or extend executable tests for its intended behavior and the existing workflows it can affect. For a bug fix, preserve evidence that the regression fails before the fix and passes afterward. Assert observable outcomes; do not substitute registration, inventory, screenshots alone or an implementation-mirroring mock for behavioral evidence.
 - Source tests under `scripts/testing/` and `tests/` named `*.test.mjs` are discovered by `test:fast`. Native helpers are not auto-discovered: wire new scenarios into the coordinator/profile and declared required-case/feature mappings. An unreferenced test file provides no executed coverage.
 - During implementation, run the affected focused tests and required build after each independently testable checkpoint. Keep `tests/features.json` and `tests/inventory.json` current when coverage or discovery changes. Preserve existing assertions; report unexpected behavior instead of weakening tests or accepting new snapshots automatically.
 - Settings/persistence changes need non-default configurations and unknown-key sentinels across actual plugin unload/reload and startup, with both on-disk data and loaded preferences asserted. Calling `loadSettings()` on an existing instance alone does not establish reload preservation. Include pending saves and externally changed data when those lifecycles are affected; preserve backup evidence if an unexpected replacement occurs.
 - Select validation by risk and explain the selection. For a localized change, prefer the build, affected source tests and focused native scenarios for the workflows it can actually change. Do not automatically run complete portable or native regression merely because editor input, embeds or another native workflow is touched. Use complete profiles when the change has broad or uncertain impact (for example shared runtime, lifecycle, persistence, packaging or coordinated dependencies), or release acceptance requires them. Label focused and complete evidence accurately; a focused pass is not a complete native pass. Respect a maintainer's instruction to pause or limit testing and record what remains unverified.
-- Run the complete portable and native profiles for coordinated release acceptance, after integrating upstream fork changes, and when validating a newly installed Obsidian version, including alphas. Record the actual host version; do not skip a case solely because the host is newer. Repeat complete matching-build runs when the acceptance plan requires them (including #3022); do not impose a new repeat count implicitly on unrelated changes.
+- Run the complete portable and native profiles for coordinated release acceptance, upstream integrations with broad or unresolved behavioral impact, and validation of a newly installed Obsidian version, including alphas. An upstream merge that adopts executable code already present in the fork and only removes its fingerprint is mechanical: use the two-parent comparison, relevant inventory checks and required builds; do not start full portable/native profiles. Record the actual host version; do not skip a selected case solely because the host is newer. Repeat complete matching-build runs when the acceptance plan requires them (including #3022); do not impose a new repeat count implicitly on unrelated changes.
 - Portable CI runs on pull requests and pushes to `master`. Native CI is an explicitly dispatched, exact-commit workflow on the isolated desktop runner; local native testing is invoked through the documented commands. Neither suite runs inside the shipped plugin during ordinary use. Review the pinned companion revisions in workflows for coordinated changes: a pinned CI combination does not automatically test another repository's latest branch.
 - Documentation-only or demonstrably mechanical changes do not require invented behavioral tests. Run their relevant documentation/inventory checks and state why runtime validation is unnecessary. Record the commands, results, source/artifact identities and genuine limitations for every code handoff.
 

@@ -10,6 +10,11 @@ import type {
 } from "src/core/managers/FontManager";
 import LZString from "lz-string";
 import type { ExcalidrawCLIRequest, ExcalidrawCLIResult } from "src/types/excalidrawCliTypes";
+import { isCLIScript } from "src/core/cli/cliScriptContext";
+import { CLIError } from "src/core/cli/cliProtocol";
+import { convertWorkbenchStroke } from "src/utils/strokeConversion";
+import { concatenateWorkbenchLines } from "src/utils/strokeConcatenation";
+import type { ConcatenateLinesOptions, ConcatenateLinesResult, StrokeConversionOptions, StrokeConversionResult } from "src/types/strokeConversionTypes";
 import {
   FillStyle,
   StrokeStyle,
@@ -101,7 +106,7 @@ import {
   SceneData,
 } from "@zsviczian/excalidraw/types/excalidraw/types";
 import { EmbeddedFile, EmbeddedFilesLoader } from "./EmbeddedFileLoader";
-import { tex2dataURL } from "./LaTeX";
+import { colorEquationSVG, tex2dataURL } from "./LaTeX";
 import type { MathJaxRenderOptions } from "src/types/mathJaxTypes";
 import {
   LatexSuitePlugin,
@@ -182,6 +187,8 @@ import {
   ViewPNGExportOptions,
   ViewSVGExportOptions,
 } from "src/types/excalidrawAutomateTypes";
+import type { DrawingEmbedExportOptions, DrawingEmbedExportResult } from "src/types/drawingEmbedExportTypes";
+import { renderMarkdownDrawingEmbed } from "src/utils/drawingEmbedExport";
 import {
   _measureText,
   cloneElement,
@@ -1278,12 +1285,19 @@ export class ExcalidrawAutomate {
 
   /**
    * Sets the font family for new text elements.
-   * @param {number} val - The font family value (1: Virgil, 2: Helvetica, 3: Cascadia).
+   * @param val - A built-in font ID or a provider-qualified font family.
    * @returns {string} The font family string.
    */
   setFontFamily(val: ExcalidrawTextElement["fontFamily"]): string {
-    this.setStyle({ fontFamily: val });
-    return getFontFamily(val);
+    const fontFamily = this.resolveFontFamily(val);
+    this.setStyle({ fontFamily });
+    return getFontFamily(fontFamily);
+  }
+
+  private resolveFontFamily(fontFamily: ExcalidrawTextElement["fontFamily"]) {
+    return fontFamily === 4
+      ? this.plugin.getCLIRuntime().migrateObsidianLocalFontFamily(fontFamily)
+      : fontFamily;
   }
 
   //ymjr
@@ -1477,6 +1491,36 @@ export class ExcalidrawAutomate {
    */
   getElement(id: string): MutableElementMapEntry {
     return this.elementsDict[id];
+  }
+
+  /**
+   * Convert a copied workbench line to a free-draw stroke, sampling rounded curves
+   * within tolerance (default 0.5 scene units). Retains its ID/frame/groups/metadata.
+   * Custom pen options are ignored by excalidraw.com. Returns warnings and point count;
+   * does not publish/save. Throws before mutation for unsupported relationships or budgets.
+   */
+  public convertLineToFreedraw(id: string, options: StrokeConversionOptions = {}): StrokeConversionResult {
+    return convertWorkbenchStroke(this, id, "freedraw", options);
+  }
+
+  /**
+   * Fit a copied workbench free-draw centerline to an editable polyline, retaining ID.
+   * Default error tolerance is 0.5 scene units. Pressure/custom pen behavior is lost;
+   * nominal width is approximated unless strokeWidth is supplied. Does not publish/save.
+   * Throws without mutation on invalid input or exceeded geometry/work budgets.
+   */
+  public convertFreedrawToLine(id: string, options: StrokeConversionOptions = {}): StrokeConversionResult {
+    return convertWorkbenchStroke(this, id, "line", options);
+  }
+
+  /**
+   * Join 2–100 compatible open workbench lines through nearby endpoints (default gap 1).
+   * Samples rounded segments, handles reversed/rotated paths and keeps sharp junctions.
+   * Retains the first ID; stages the other IDs as deleted. Rejects disconnected sets,
+   * incompatible styles/metadata and labels/arrowheads without any mutation. Publish/save explicitly.
+   */
+  public concatenateLines(ids: string[], options: ConcatenateLinesOptions = {}): ConcatenateLinesResult {
+    return concatenateWorkbenchLines(this, ids, options);
   }
 
   /**
@@ -2058,6 +2102,22 @@ export class ExcalidrawAutomate {
       width: (prepared.exportArea.width + prepared.padding * 2) * scale,
       height: (prepared.exportArea.height + prepared.padding * 2) * scale,
     });
+  }
+
+  /**
+   * Render a saved drawing as referenced by Markdown, including its effective display dimensions.
+   * Accepts a wiki embed, a Markdown image, or bare link text. Returns a Markdown target
+   * when the embed selects the note side, or null when it does not resolve to a drawing
+   * or cannot be rendered. PNG density is independent of the returned display dimensions.
+   * A supplied asset resolver replaces native scene image loading for this call. Native
+   * drawing text and transclusions still use their normal rendering rules.
+   */
+  async renderMarkdownDrawingEmbed(
+    linkText: string,
+    options: DrawingEmbedExportOptions,
+  ): Promise<DrawingEmbedExportResult | null> {
+    return renderMarkdownDrawingEmbed(this.plugin, linkText, options,
+      options.document ?? this.targetView?.ownerDocument ?? document);
   }
 
   /**
@@ -2755,6 +2815,7 @@ export class ExcalidrawAutomate {
   ): string {
     id = id ?? nanoid();
     const originalText = text;
+    const fontFamily = this.resolveFontFamily(this.style.fontFamily);
     const autoresize =
       typeof formatting?.width === "undefined" || formatting?.box
         ? true
@@ -2767,8 +2828,8 @@ export class ExcalidrawAutomate {
     const { w, h } = _measureText(
       text,
       this.style.fontSize,
-      this.style.fontFamily,
-      getLineHeight(this.style.fontFamily),
+      fontFamily,
+      getLineHeight(fontFamily),
     );
     const width = formatting?.width ? formatting.width : w;
     const height = formatting?.height ? formatting.height : h;
@@ -2817,7 +2878,7 @@ export class ExcalidrawAutomate {
     const newTextElement = {
       text,
       fontSize: this.style.fontSize,
-      fontFamily: this.style.fontFamily,
+      fontFamily,
       textAlign: formatting?.textAlign
         ? formatting.textAlign
         : (this.style.textAlign ?? "left"),
@@ -3043,11 +3104,20 @@ export class ExcalidrawAutomate {
    * @param {string} diagram - The mermaid diagram string.
    * @param {boolean} [groupElements=true] - Whether to group the elements.
    * @returns {Promise<string[]|string>} Promise resolving to the IDs of the created elements or an error message.
+   * @throws CLI dependency error when Extras Mermaid is unavailable, disabled or incompatible in a one-shot CLI invocation.
    */
   async addMermaid(
     diagram: string,
     groupElements: boolean = true,
   ): Promise<string[] | string> {
+    if (isCLIScript(this)) {
+      const gateway = this.plugin.extrasGateway;
+      const api = gateway.getAPI();
+      if (!api || !gateway.checkVersion("mermaid", api).valid || !api.features.isActive("mermaid")) {
+        throw new CLIError("DEPENDENCY_UNAVAILABLE", "CLI Mermaid conversion requires compatible, enabled Excalidraw Extras Mermaid.", undefined,
+          "Inspect status.extras, update Excalidraw Extras and enable Mermaid before retrying. Read back any earlier script writes first.");
+      }
+    }
     const result = await mermaidToExcalidraw(diagram, {
       themeVariables: { fontSize: `${this.style.fontSize}` },
       flowchart: { curve: this.style.roundness === null ? "linear" : "basis" },
@@ -3251,6 +3321,7 @@ export class ExcalidrawAutomate {
       return null;
     }
     const id = nanoid();
+    const stroke = this.style.strokeColor;
     const image = await tex2dataURL(tex, 4, this.plugin, options);
     if (!image) {
       return null;
@@ -3258,7 +3329,7 @@ export class ExcalidrawAutomate {
     this.imagesDict[image.fileId] = {
       mimeType: image.mimeType,
       id: image.fileId,
-      dataURL: image.dataURL,
+      dataURL: colorEquationSVG(image.dataURL, stroke, this.targetView?.ownerDocument ?? document),
       created: image.created,
       file: null,
       hasSVGwithBitmap: false,
@@ -3276,6 +3347,7 @@ export class ExcalidrawAutomate {
       id
     ] as Mutable<ExcalidrawImageElement>;
     imageElement.fileId = image.fileId;
+    imageElement.strokeColor = stroke;
     this.addAppendUpdateCustomData(id, { latex: tex });
     imageElement.scale = [Math.sign(scaleX), Math.sign(scaleY)];
     return id;

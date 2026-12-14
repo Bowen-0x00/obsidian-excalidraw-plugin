@@ -36,6 +36,7 @@ import { ExcalidrawAutomate } from "../../shared/ExcalidrawAutomate";
 import { search } from "src/utils/excalidrawAutomateUtils";
 import { selectDrawingTemplate } from "../../shared/Dialogs/TemplatePrompt";
 import { t } from "../../lang/helpers";
+import { copySelectionPacket } from "src/core/cli/cliSelection";
 import {
   createOrOverwriteFile,
   getAliasWithSize,
@@ -108,6 +109,7 @@ export class CommandManager {
   public insertMDDialog: InsertMDDialog;
   public taskbone: Taskbone;
   public forceSaveCommand: Command;
+  private frameworkCommandsRegistered = false;
 
   get settings(): ExcalidrawSettings {
     return this.plugin.settings;
@@ -150,6 +152,7 @@ export class CommandManager {
     try {
       this.taskbone = new Taskbone(this.plugin);
       this.registerCommands();
+      this.setFrameworkCommands(this.plugin.frameworksEnabled);
     } catch (e) {
       new Notice("Error registering commands", 6000);
       console.error("Error registering commands", e);
@@ -183,6 +186,30 @@ export class CommandManager {
 
   private addCommand(command: Command): Command {
     return this.plugin.addCommand(command);
+  }
+
+  /** Register commands only while the experimental framework UI is available. */
+  public setFrameworkCommands(enabled: boolean): void {
+    if (this.frameworkCommandsRegistered === enabled) return;
+    this.frameworkCommandsRegistered = enabled;
+    if (!enabled) {
+      this.plugin.removeCommand("thinking-frameworks-new-drawing");
+      this.plugin.removeCommand("thinking-frameworks-library");
+      return;
+    }
+    this.addCommand({
+      id: "thinking-frameworks-new-drawing",
+      name: t("VR_NEW_WITH_FRAMEWORK"),
+      callback: async () => {
+        const prepared = await this.plugin.prepareInteractiveDrawing(true);
+        if (prepared.kind === "ready") await this.plugin.createAndOpenDrawing(getDrawingFilename(this.settings), "new-tab", undefined, prepared.data);
+      },
+    });
+    this.addCommand({
+      id: "thinking-frameworks-library",
+      name: t("VR_BROWSE_FRAMEWORK_LIBRARIES"),
+      callback: () => { void this.plugin.visualResources.openFrameworkLibrary(); },
+    });
   }
 
   private registerCommands() {
@@ -221,7 +248,7 @@ export class CommandManager {
           file.path.substring(0, file.path.lastIndexOf(file.name)),
         );
       }
-      void this.plugin.createAndOpenDrawing(
+      void this.plugin.createAndOpenInteractiveDrawing(
         getDrawingFilename(this.settings),
         linkClickModifierType(emulateCTRLClickForLinks(e)),
         folderpath,
@@ -575,6 +602,16 @@ export class CommandManager {
     });
 
     this.addCommand({
+      id: "visual-resources",
+      name: t("VR_TITLE"),
+      callback: () => { void this.plugin.visualResourcePanel.openFromWorkspace(); },
+    });
+    this.addCommand({
+      id: "visual-resources-icons",
+      name: t("VR_ICON_LIBRARY"),
+      callback: () => { void this.plugin.visualResourcePanel.openFromWorkspace("Icon Library"); },
+    });
+    this.addCommand({
       id: "excalidraw-open",
       name: t("OPEN_EXISTING_NEW_PANE"),
       callback: () => {
@@ -627,7 +664,7 @@ export class CommandManager {
       id: "excalidraw-autocreate",
       name: t("NEW_IN_NEW_PANE"),
       callback: () => {
-        void this.plugin.createAndOpenDrawing(
+        void this.plugin.createAndOpenInteractiveDrawing(
           getDrawingFilename(this.settings),
           "new-pane",
         );
@@ -638,7 +675,7 @@ export class CommandManager {
       id: "excalidraw-autocreate-newtab",
       name: t("NEW_IN_NEW_TAB"),
       callback: () => {
-        void this.plugin.createAndOpenDrawing(
+        void this.plugin.createAndOpenInteractiveDrawing(
           getDrawingFilename(this.settings),
           "new-tab",
         );
@@ -649,7 +686,7 @@ export class CommandManager {
       id: "excalidraw-autocreate-on-current",
       name: t("NEW_IN_ACTIVE_PANE"),
       callback: () => {
-        void this.plugin.createAndOpenDrawing(
+        void this.plugin.createAndOpenInteractiveDrawing(
           getDrawingFilename(this.settings),
           "active-pane",
         );
@@ -663,7 +700,7 @@ export class CommandManager {
         if (checking) {
           return !DEVICE.isMobile;
         }
-        void this.plugin.createAndOpenDrawing(
+        void this.plugin.createAndOpenInteractiveDrawing(
           getDrawingFilename(this.settings),
           "popout-window",
         );
@@ -679,7 +716,7 @@ export class CommandManager {
         activeView.file.basename,
         this.settings,
       );
-      const prepared = await this.plugin.prepareDrawing();
+      const prepared = await this.plugin.prepareInteractiveDrawing();
       if (prepared.kind === "cancel") return;
       const folder = this.settings.embedUseExcalidrawFolder
         ? null
@@ -829,6 +866,17 @@ export class CommandManager {
     });
 
     this.addCommand({
+      id: "navigate-to-frame", name: t("FRAME_NAVIGATE"),
+      checkCallback: (checking: boolean) => {
+        const view = this.app.workspace.getActiveViewOfType(ExcalidrawView);
+        const available = !!view?.getViewElements().some(element => element.type === "frame" && !element.isDeleted);
+        if (checking) return available;
+        if (available) view.frameThumbnail.navigate();
+        return available;
+      },
+    });
+
+    this.addCommand({
       id: "fullscreen",
       name: t("TOGGLE_FULLSCREEN"),
       checkCallback: (checking: boolean) => {
@@ -919,6 +967,17 @@ export class CommandManager {
           return true;
         }
         return false;
+      },
+    });
+
+    this.addCommand({
+      id: "copy-selection-for-agent",
+      name: t("CLI_COPY_SELECTION"),
+      checkCallback: (checking: boolean) => {
+        const view = this.app.workspace.getActiveViewOfType(ExcalidrawView);
+        if (!view?.excalidrawAPI || !view.getViewSelectedElements().length) return false;
+        if (!checking) void copySelectionPacket(this.plugin, view).catch(() => new Notice(t("CLI_COPY_SELECTION_ERROR")));
+        return true;
       },
     });
 

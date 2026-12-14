@@ -13,12 +13,12 @@
 Keep the plugin ID `obsidian-excalidraw-plugin-ymjr`. Do not redirect existing BRAT installations to the source fork. Source branch pushes do not publish or replace a release.
 
 <!-- ymjr -- Release pairing follows the published plugin lockfile and npm provenance. -->
-The upstream baseline is plugin Release `2.29.2` (`9c209a82cbfa5e829a12a999c3bea13c1de6f97d`), paired with `@zsviczian/excalidraw@0.18.147` (`9108457500f24844456a3d354eb395976cef3824`). `ymjr-component.json` is the authority for the exact customized component commit; it is not replaced by the plain upstream commit.
+The upstream baseline is plugin Release `2.30.1` (`a5c98c10cba15d8c022b40444df03b0aa4107917`), paired with `@zsviczian/excalidraw@0.18.154` (`50f3fe3ed31ef76f7754c17e6c089db414bd5ef7`). `ymjr-component.json` is the authority for the exact customized component commit; it is not replaced by the plain upstream commit.
 
 ## Prerequisites
 
 - Node.js 22 or newer and npm 10 or newer.
-- Yarn Classic 1.x, matching the component's `packageManager` declaration.
+- pnpm 11 (via Node.js Corepack, matching the component's `packageManager` declaration `pnpm@11.28.12`).
 - Git.
 - A parent directory containing both checkouts with the names below. No `D:` drive or private vault path is required.
 
@@ -34,7 +34,7 @@ git clone --branch ymjr https://github.com/Bowen-0x00/excalidraw.git excalidraw-
 Set-Location obsidian-excalidraw-plugin-source
 $componentCommit = (Get-Content .\ymjr-component.json | ConvertFrom-Json).commit
 git -C ..\excalidraw-zsviczian-ymjr checkout --detach $componentCommit
-yarn --cwd ..\excalidraw-zsviczian-ymjr install --frozen-lockfile
+corepack pnpm --dir ..\excalidraw-zsviczian-ymjr install --frozen-lockfile
 npm ci
 npm run build:ymjr
 ```
@@ -46,7 +46,7 @@ git clone --branch ymjr https://github.com/Bowen-0x00/obsidian-excalidraw-plugin
 git clone --branch ymjr https://github.com/Bowen-0x00/excalidraw.git excalidraw-zsviczian-ymjr
 cd obsidian-excalidraw-plugin-source
 git -C ../excalidraw-zsviczian-ymjr checkout --detach "$(node -p 'require("./ymjr-component.json").commit')"
-yarn --cwd ../excalidraw-zsviczian-ymjr install --frozen-lockfile
+corepack pnpm --dir ../excalidraw-zsviczian-ymjr install --frozen-lockfile
 npm ci
 npm run build:ymjr
 ```
@@ -61,7 +61,7 @@ From the plugin checkout:
 npm run build:ymjr
 ```
 
-This builds the pinned component with `yarn build:obsidian`, generates its declarations, and then executes the plugin's production `npm run build`. It stops when either command fails. It does not install dependencies, copy files into a vault, publish npm packages, push commits, or create releases.
+This builds the pinned component's Obsidian runtime (`node ../../scripts/buildObsidianPackage.js`), generates its declarations (`corepack pnpm gen:types`), and then executes the plugin's production `npm run build`. It stops when either command fails. It does not install dependencies, copy files into a vault, publish npm packages, push commits, or create releases.
 
 If the component artifacts are already current:
 

@@ -124,8 +124,8 @@ export const EXCALIDRAW_AUTOMATE_INFO: SuggesterInfo[] = [
   },
   {
     field: "style.fontFamily",
-    code: "[number | string]", //ymjr
-    desc: "Built-in font ID or a registered custom font-family name. IDs: 1 Virgil, 2 Helvetica, 3 Cascadia, 4 Local Font, 5 Excalifont, 6 Nunito, 7 Lilita One, 8 Comic Shanns, 9 Liberation Sans.",
+    code: "ExcalidrawTextElement[\"fontFamily\"]",
+    desc: "Use a built-in font ID, a provider-qualified vault/Google/system font family, or a registered custom font-family name. Legacy ID 4 uses the migrated vault font.", //ymjr
     after: "",
   },
   //ymjr -- Reflect the custom font-family contract in script completion.
@@ -316,6 +316,12 @@ export const EXCALIDRAW_AUTOMATE_INFO: SuggesterInfo[] = [
     field: "createSVG",
     code: "async createSVG(templatePath?: string, embedFont?: boolean, exportSettings?: ExportSettings, loader?: EmbeddedFilesLoader, theme?: string, padding?: number, convertMarkdownLinksToObsidianURLs: boolean = false, includeInternalLinks: boolean = true,): Promise<SVGSVGElement>;",
     desc: "Use ExcalidrawAutomate.getExportSettings(boolean,boolean) to create an ExportSettings object.\nUse ExcalidrawAutomate.getEmbeddedFilesLoader(boolean?) to create an EmbeddedFilesLoader object.",
+    after: "",
+  },
+  {
+    field: "renderMarkdownDrawingEmbed",
+    code: "async renderMarkdownDrawingEmbed(link: string, options: DrawingEmbedExportOptions): Promise<DrawingEmbedExportResult | null>;",
+    desc: "Renders a saved drawing as it appears in a Markdown embed. Accepts a wiki embed, Markdown image link, or bare target. Supports SVG or PNG, frame and region references, display dimensions, and per-call asset and link handling. Returns the Markdown target when the embed shows the Markdown side.",
     after: "",
   },
   {
@@ -550,7 +556,8 @@ export const EXCALIDRAW_AUTOMATE_INFO: SuggesterInfo[] = [
       "Creates a mermaid diagram and returns the ids of the created elements as a string[]. " +
       "The elements will be added to ea. To add them to the canvas you'll need to use addElementsToView. " +
       "Depending on the diagram type the result will be either a single SVG image, or a number of excalidraw elements.<br>" +
-      "If there is an error, the function returns a string with the error message.",
+      "If there is an error, the function returns a string with the error message. " +
+      "In one-shot CLI scripts, unavailable, disabled or incompatible Excalidraw Extras Mermaid throws DEPENDENCY_UNAVAILABLE without opening an activation modal; inspect CLI status.extras before conversion.",
     after: "",
   },
   {
@@ -576,6 +583,24 @@ export const EXCALIDRAW_AUTOMATE_INFO: SuggesterInfo[] = [
     code: "addLabelToLine(lineId: string, label: string): string;",
     desc: "Adds a text label to a line or arrow. Currently only works with a simple straight 2-point (start & end) line",
     after: "",
+  },
+  {
+    field: "convertLineToFreedraw",
+    after: "",
+    code: "convertLineToFreedraw(id: string, options?: StrokeConversionOptions): StrokeConversionResult;",
+    desc: "Converts a line already copied into the EA workbench to free-draw, retaining its ID, frame, groups and unrelated metadata. Rounded curves are sampled within tolerance (default 0.5 scene units); maxPoints defaults to 10000. Options also accept strokeWidth and the fork's full penOptions. Returns id, type, pointCount and warnings. Custom options are ignored by excalidraw.com. Labels/arrowheads and exceeded budgets are refused without mutation. Publish and save explicitly.",
+  },
+  {
+    field: "convertFreedrawToLine",
+    after: "",
+    code: "convertFreedrawToLine(id: string, options?: StrokeConversionOptions): StrokeConversionResult;",
+    desc: "Fits a copied workbench free-draw centerline to an editable polyline, retaining its ID. tolerance bounds simplification error (default 0.5 scene units); maxPoints defaults to 10000. Pressure, taper and custom cap/outline behavior are removed. Nominal width is approximated unless strokeWidth is supplied. Returns JSON-safe id, type, pointCount and warnings. Does not publish/save; invalid input leaves the workbench unchanged.",
+  },
+  {
+    field: "concatenateLines",
+    after: "",
+    code: "concatenateLines(ids: string[], options?: ConcatenateLinesOptions): ConcatenateLinesResult;",
+    desc: "Joins 2–100 compatible open workbench lines by nearby endpoints, allowing reversed/rotated paths and sharp corners. maxGap defaults to 1 scene unit, tolerance to 0.5, maxPoints to 10000. Rounded segments are sampled before joining. The first ID survives and removedIds are staged as deleted. Styles, frame, groups and metadata must match; labels, arrowheads and disconnected/branching sets are refused without partial mutation. Returns id, removedIds, pointCount and warnings. Publish/save explicitly.",
   },
   {
     field: "clear",
@@ -1278,7 +1303,8 @@ export const EXCALIDRAW_AUTOMATE_INFO: SuggesterInfo[] = [
       '"audio"' +
       ", audio:string | {url:string}|{dataURL:string}}]}</code>.<br>" +
       "This enables chat-style interfaces by preserving prior turns in <code>messages</code>, similar to Mermaid chat.<br>" +
-      "<b>temperature</b>: optional generation control.<br>" +
+      "<b>temperature</b>: optional sampling control, omitted for OpenAI models that reject it when reasoning.<br>" +
+      "<b>reasoningEffort</b>: optional OpenAI text-model effort override. Unset inherits the configured model; null uses the API default. Supported values depend on the model; invalid values return an actionable error before a request is sent.<br>" +
       "<b>maxOutgoingTokens</b>: optional approximate budget for outgoing text content. Excalidraw trims older text content first while keeping the latest messages and attached files.<br>" +
       "<b>maxTokens</b>: optional response-size limit.<br>" +
       "<b>imageGenerationProperties</b>: <code>{ size?, quality?, n?, mask? }</code>. If present, Excalidraw uses the image generation/edit pipeline. <code>mask</code> accepts the same format as <code>image</code>.<br>" +
@@ -1294,6 +1320,7 @@ export const EXCALIDRAW_AUTOMATE_INFO: SuggesterInfo[] = [
     desc:
       "Returns the sanitized AI configuration currently available to ExcalidrawAutomate scripts.<br>" +
       "The returned object includes enabled state, provider profiles with <code>provider</code>, <code>baseURL</code>, and <code>hasApiKey</code>, the configured text/image model maps, the default text/image model IDs, and the default outgoing/response token budgets.<br>" +
+      "Text model entries include an optional <code>reasoningEffort</code>. <code>hasApiKey</code> reflects the selected settings or device-local secret source; secret values and references are omitted.<br>" +
       "Use this instead of reading <code>ea.plugin.settings</code> directly when building AI-driven scripts.",
     after: "",
   },

@@ -17,6 +17,12 @@ subsystem constraints, and agent workflows.
 
 Before spending your valuable time writing code for a new feature or significant refactor, please **open an issue** to discuss it first. This ensures your idea aligns with the project's roadmap and architecture, and helps prevent wasted effort or complex merge conflicts later.
 
+**Compatibility with another plugin is out of scope by default. Agents MUST
+explicitly ask for maintainer consent before attempting compatibility work.**
+A request to investigate or fix an issue does not implicitly approve workarounds
+for another plugin. Identify the plugin, proposed accommodation and maintenance
+cost first; see the mandatory [compatibility consent control](CODING_STANDARDS.md#compatibility-with-other-plugins-requires-maintainer-consent).
+
 ## 🚀 Getting Started
 
 1. Fork the repository and clone it locally.
@@ -26,7 +32,7 @@ Before spending your valuable time writing code for a new feature or significant
 4. Run `npm run test:native` to prepare and test `.test-work/vaults/excalidraw-auto-test/`; follow [Obsidian runtime testing](docs/OBSIDIAN_RUNTIME_TESTING.md) for the one-time Obsidian opening/trust/CLI prerequisite. The runner builds and installs the current workspace plugin and available Extras files, applies declared settings and enables the plugins automatically. Never use a personal vault or the historical desktop test vault. Generated binaries remain ignored; the immutable seed contains tracked fixtures and configuration.
 
 After changing checkouts, refresh locked producer dependencies too: `npm ci` in
-Extras and `yarn install --frozen-lockfile` in the fork. A freshly rebuilt bundle
+Extras and `pnpm install --frozen-lockfile` in the current fork. Use Yarn for a historical fork pin that still has `yarn.lock`. A freshly rebuilt bundle
 can still contain an old dependency from stale `node_modules`. Native preparation
 checks the installed converter package and live Extras service contract separately.
 Follow [native failure recovery](docs/OBSIDIAN_RUNTIME_TESTING.md#recovering-from-native-test-failures)
@@ -104,6 +110,10 @@ See the [one-time opening/trust/CLI prerequisites, reports and cleanup contract]
 For Markdown embed changes, also run `npm run test:markdown-embeds` and
 `npm run verify:obsidian:plugin -- --embed-recovery`. See the runtime guide for
 fixture ownership, deferred rendering, popout coverage, and remaining manual checks.
+
+For relative links, detached Reading sections and area-padding controls, use the
+six-case `node scripts/testing/host/verify.mjs --embed-regressions` lane. See
+[drawing embed controls](docs/DRAWING_EMBED_CONTROLS.md) for behavior and scope.
 
 For drawing-load warning changes, run `npm run test:drawing-load-error` to check
 file identity, read-only details, filename truncation, and unchanged confirmation results.
@@ -191,9 +201,9 @@ The customized component is maintained in the separate [`zsviczian/excalidraw`](
 The repositories deliberately use different package managers:
 
 - `obsidian-excalidraw-plugin`: npm
-- `zsviczian/excalidraw`: Yarn
+- `zsviczian/excalidraw`: pnpm, with Yarn for historical test pins
 
-From `../excalidraw/packages/excalidraw`, `yarn build:obsidian` produces four consumer-specific files in `dist/obsidian`: development and production JavaScript and CSS. This plugin reads the corresponding four files from `node_modules/@zsviczian/excalidraw/dist/obsidian/`.
+From `../excalidraw/packages/excalidraw`, `pnpm build:obsidian` produces four consumer-specific files in `dist/obsidian`: development and production JavaScript and CSS. This plugin reads the corresponding four files from `node_modules/@zsviczian/excalidraw/dist/obsidian/`.
 
 For an unpublished integration test, you may temporarily copy those four generated files into the installed package under this repository's ignored `node_modules`. Keep the declared npm dependency unchanged. Running `npm install` restores the published package. The durable workflow is to publish a new component version, update the plugin dependency, run `npm install`, and rebuild.
 

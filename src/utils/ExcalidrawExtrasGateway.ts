@@ -110,8 +110,8 @@ export class ExcalidrawExtrasGateway {
       // Added version check to the success path so it opens the modal if an update is needed
       if (
         api &&
-        api.features.isActive(component) &&
-        this.checkVersion(component, api).valid
+        this.checkVersion(component, api).valid &&
+        api.features.isActive(component)
       ) {
         return "success";
       }
@@ -138,10 +138,33 @@ export class ExcalidrawExtrasGateway {
   }
 
   public getAPI(): ExcalidrawExtrasAPI | null {
-    return (
-      (this.app.plugins.plugins[EXTRAS_PLUGIN_ID]
-        ?.api as ExcalidrawExtrasAPI) || null
-    );
+    const api = this.app.plugins.plugins[EXTRAS_PLUGIN_ID]?.api as ExcalidrawExtrasAPI | undefined;
+    // A failed/older companion can be registered without a usable API. Treat
+    // that as unavailable so the normal update notice/cancel path still works.
+    return api && typeof api.versions === "object" && api.versions !== null &&
+      typeof api.features?.isActive === "function" && typeof api.features?.enable === "function"
+      ? api : null;
+  }
+
+  /** Read-only component readiness; never activates features, loads modules or opens a modal. */
+  public getStatus() {
+    const api = this.getAPI();
+    const components: ExtrasComponent[] = ["mathjax", "mermaid", "pdf", "filesystem"];
+    return {
+      installed: this.isInstalled(),
+      enabled: this.isPluginEnabled(),
+      pluginVersion: this.app.plugins.manifests[EXTRAS_PLUGIN_ID]?.version ?? null,
+      components: Object.fromEntries(components.map(component => {
+        const required = REQUIRED_EXTRAS_VERSIONS[component];
+        return [component, {
+          version: api?.versions[component] ?? null,
+          active: api?.features.isActive(component) === true,
+          compatible: api ? this.checkVersion(component, api).valid : false,
+          requiredVersion: required.exact ?? required.min,
+          exact: required.exact !== undefined,
+        }];
+      })),
+    };
   }
 
   public checkVersion(
@@ -179,7 +202,8 @@ export class ExcalidrawExtrasGateway {
     }
 
     // 2. Check specific component version
-    const currentVersion = api.versions[component as keyof typeof api.versions];
+    const advertisedVersion = api.versions?.[component as keyof typeof api.versions];
+    const currentVersion = typeof advertisedVersion === "string" ? advertisedVersion : "0.0.0";
     const req = REQUIRED_EXTRAS_VERSIONS[component];
     if (!req) {
       return { valid: true };

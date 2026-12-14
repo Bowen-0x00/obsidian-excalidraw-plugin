@@ -25,6 +25,9 @@ export class LucideIconPicker {
     plugin.register(() => { this.disposed = true; this.tab?.close(); this.target = null; });
   }
 
+  /** The last selected native icon size, also used by Visual Resources. */
+  public get insertionSize(): number { return this.size; }
+
   /** Resolves the initiating editor exactly, including popouts; never falls back to another view. */
   public openForEditor(editorId?: string): void {
     if (!editorId) return;
@@ -50,7 +53,7 @@ export class LucideIconPicker {
       this.tab.open(false);
       // Revealing the main-window panel can transiently activate its old drawing
       // while leaving a popout. Preserve the explicit initiating view until reveal completes.
-      await this.plugin.app.workspace.revealLeaf(panel.leaf);
+      await panel.reveal();
       this.tab?.contentEl.querySelector("input")?.focus();
     } catch { new Notice(t("LUCIDE_INSERT_FAILED")); }
     finally {

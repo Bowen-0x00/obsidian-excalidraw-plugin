@@ -96,6 +96,7 @@ attempt; retain the exact failed evidence and make no unapproved product changes
 | `npm run verify:obsidian -- --extras-services` | Same preparation; real MathJax/Mermaid gateways and a single native PDF export |
 | `npm run verify:obsidian -- --behavior-matrix` | Same preparation; expanded desktop/main/split/nested/popout behavioral workflows |
 | `npm run verify:obsidian -- --stability` | Same preparation; unchanged six large-scene save/reopen cycles with passive first-commit state snapshots |
+| `npm run verify:obsidian -- --touch-investigations --device-profiles=phone-portrait-light,phone-landscape-light,tablet-portrait-full-light,tablet-landscape-full-light` | Actual Obsidian mobile emulation with trusted touch, the Markdown image first-shortcut probe, and two-drawing pinch tests on tablet profiles |
 | `npm run verify:obsidian:diagnostics` | Same fresh-build preparation, then the real unhandled-error negative control |
 
 The historical `verify:obsidian:plugin` name is retained as a command alias; it
@@ -242,6 +243,17 @@ and synthetic drag payloads are labeled separately. Phone/tablet emulation is
 not physical Android/iOS, native OS drag or stylus evidence.
 
 ## Earlier focused scenario details
+
+Run `npm run verify:obsidian -- --sidepanel-popout` for the desktop sidepanel
+setting. It checks the default right sidebar, popout document ownership,
+singleton/tab-input reuse, deferred popout on the next reveal of a live or restored
+sidebar tab, docking as a sibling tab without expanding the sidebar through both
+settings controls, preservation of later manual moves, Markdown
+image insertion retaining popout/editor focus, extraction-section padding, and
+non-default settings plus unknown-key preservation across plugin unload and
+startup. It restores its settings and closes its owned panels/windows. Mobile's
+desktop-preference guard has source coverage; physical mobile and other desktop
+operating systems remain separate manual checks.
 
 The following scenario notes retain their feature-specific assertions. Their
 native execution now uses the preparation and local vault contract above.
@@ -421,14 +433,22 @@ npm run test:markdown-embeds
 npm run verify:obsidian:plugin -- --embed-recovery
 ```
 
+For #3039, #3040 and interactive area padding, run
+`node scripts/testing/host/verify.mjs --embed-regressions`. Its six main/popout
+cases cover relative Live Preview links, long detached Reading sections in PNG,
+SVG image and native SVG formats, plus padding preview, exact source edits,
+undo, cancellation and unchanged drawing bytes. See
+[drawing embed controls](DRAWING_EMBED_CONTROLS.md). The cases are also included
+in complete native profiles; this focused command does not run those profiles.
+
 Use `npm.cmd` in PowerShell. `--embed-recovery` also works with `verify:obsidian`
 and can be combined with `--text-undo` or `--grouped-link-click`. The offline tests exercise the real
 postprocessor with deferred image generation, including failed renders, temporary
 detachment, overlapping attribute updates, repeated callbacks, loader cancellation,
 and permanent context unload. They require no Obsidian process or extra DOM package.
 
-The native scenario creates four UUID-named Markdown files (including a hybrid
-drawing), one tiny PNG, and adds text to the parent runner's disposable drawing.
+The native scenario creates UUID-named Markdown fixtures and one tiny PNG, and
+adds text to the parent runner's disposable drawing.
 A long embedded note uses a collapsed callout
 so three repeated drawing embeds stay in the viewport. It temporarily defers the
 test plugin's `awaitInit()`, detaches the owned note's content for longer than the
@@ -436,11 +456,16 @@ loader's cancellation interval, and verifies rendering and decoding after
 reattachment. SVG image, PNG, and inline SVG are checked in Live Preview, Reading
 mode, warm reopen, and width updates; an additional popout checks detachment and
 width updates in its own document. Closing a context with a pending render must
-stop insertion. The hybrid fixture uses `excalidraw-open-md: true`, a relative
+stop insertion. The hybrid fixture uses `excalidraw-open-md: true` and
+`excalidraw-embed-md: true`, a relative
 `![[#^as-image]]`, a nested drawing, and a native PNG. Live Preview and Reading mode
 must show all three, both directly and inside another note's Markdown transclusion;
 a filename-qualified `#^as-image` must still force the drawing side. These checks
 run in the popout and require a Markdown drawing for the parent smoke fixture.
+In the main window, a drawing with just `excalidraw-open-md: true` opens in the
+Markdown editor and embeds as a drawing in both note modes. Native Page Preview
+checks both states of the hover setting and the Markdown override from
+`excalidraw-embed-md`.
 The scenario restores the temporary method override and preview
 setting, closes its own leaves, deletes only its recorded fixture paths, and
 removes its controller in `finally`. The parent runner still checks deployed

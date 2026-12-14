@@ -13,27 +13,47 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { aggregateReports, sourceIdentity } from "./contracts.mjs";
 import { writeReportFiles } from "./reportFiles.mjs";
-import { packageManagerInvocation } from "./host/processTools.mjs";
+import { forkPackageManager, packageManagerInvocation } from "./host/processTools.mjs";
 import { runPackageConsumer } from "./packageConsumers.mjs";
-import { deviceProfiles, breakpointProfiles } from "./host/deviceProfiles.mjs";
+import { deviceProfiles, breakpointProfiles, touchWorkflowDeviceCaseIds } from "./host/deviceProfiles.mjs";
 import { behavioralCases } from "./behaviorPlan.mjs";
 import { coverageChanges } from "./coverageChanges.mjs";
 import { workflowBundleCaseIds } from "./host/workflowBundle.mjs";
+import { aiAndEmbedsCaseIds } from "./host/aiAndEmbeds.mjs";
+import { issue3052CaseIds } from "./host/issue3052.mjs";
 import { textSaveShortcutCaseIds } from "./host/textSaveShortcut.mjs";
 import { codeCardCaseIds } from "./host/codeCards.mjs";
 import { embedControlCaseIds, embedControlDeviceCaseIds } from "./host/embedControls.mjs";
+import { embedRegressionCaseIds } from "./host/embedRegressions.mjs";
+import { embedReliabilityCaseIds } from "./host/embedReliability.mjs";
+import { frameSemanticsCaseIds, frameSemanticsDeviceCaseIds } from "./host/frameSemantics.mjs";
+import { issueRegressionCaseIds, issueRegressionDeviceCaseIds } from "./host/issueRegressions.mjs";
+import { obsidianCompatibilityCaseIds } from "./host/obsidianCompatibility.mjs";
 import { kplexOntologyCaseIds, kplexOntologyDeviceCaseIds } from "./host/kplexOntology.mjs";
+import { runtimeCompactionCaseIds } from "./host/runtimeCompaction.mjs";
+import { sidepanelPopoutCaseIds } from "./host/sidepanelPopout.mjs";
+import { visualResourceCaseIds } from "./host/visualResources.mjs";
 
 export const requiredDeviceCases = [
   ...deviceProfiles(),
   ...breakpointProfiles(),
-].map((profile) => "native:device:" + profile.id).concat(kplexOntologyDeviceCaseIds, embedControlDeviceCaseIds);
+].map((profile) => "native:device:" + profile.id).concat(kplexOntologyDeviceCaseIds, embedControlDeviceCaseIds, frameSemanticsDeviceCaseIds, touchWorkflowDeviceCaseIds, issueRegressionDeviceCaseIds);
 
 export const requiredNativeCases = [
+  ...sidepanelPopoutCaseIds,
+  ...visualResourceCaseIds,
+  ...runtimeCompactionCaseIds,
   ...workflowBundleCaseIds,
+  ...issue3052CaseIds,
+  ...aiAndEmbedsCaseIds,
   ...textSaveShortcutCaseIds,
   ...codeCardCaseIds,
   ...embedControlCaseIds,
+  ...embedRegressionCaseIds,
+  ...embedReliabilityCaseIds,
+  ...issueRegressionCaseIds,
+  ...obsidianCompatibilityCaseIds,
+  ...frameSemanticsCaseIds,
   ...kplexOntologyCaseIds,
   ...behavioralCases().map((row) => row.testId),
   ...["image-url", "image-import"].flatMap((action) =>
@@ -190,7 +210,9 @@ async function main() {
           },
           stdio: ["ignore", fd, fd],
           windowsHide: true,
-          timeout: 1800000,
+          // Full native/device workflows exceed the portable lane's 30-minute budget.
+          // Individual native task and cleanup deadlines remain enforced by their runner.
+          timeout: name === "build" && native ? 5400000 : 1800000,
         });
       } finally {
         closeSync(fd);
@@ -235,18 +257,19 @@ async function main() {
       "report.json",
       true,
     );
-    run("fork-types", "fork", "yarn", ["test:obsidian:types"]);
+    const forkManager = forkPackageManager(roots.fork);
+    run("fork-types", "fork", forkManager, ["test:obsidian:types"]);
     run(
       "fork-owned",
       "fork",
-      "yarn",
+      forkManager,
       ["test:obsidian:coverage"],
       "report.json",
     );
     run(
       "fork-browser",
       "fork",
-      "yarn",
+      forkManager,
       ["test:obsidian:browser"],
       "report.json",
     );

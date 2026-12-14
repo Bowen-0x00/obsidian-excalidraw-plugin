@@ -11,6 +11,12 @@ import { runTextUndoScenario } from "./textUndo.mjs";
 import { runNativeCLIScenario } from "./nativeCLI.mjs";
 import { runEmbedRecoveryScenario } from "./embedRecovery.mjs";
 import { runEmbedControlsScenario } from "./embedControls.mjs";
+import { runEmbedRegressionsScenario } from "./embedRegressions.mjs";
+import { runEmbedReliabilityScenario } from "./embedReliability.mjs";
+import { runFrameSemanticsScenario } from "./frameSemantics.mjs";
+import { runContextMenuScenario } from "./contextMenu.mjs";
+import { runIssueRegressionsScenario } from "./issueRegressions.mjs";
+import { runObsidianCompatibilityScenario } from "./obsidianCompatibility.mjs";
 import { runGroupedLinkClickScenario } from "./groupedLinkClick.mjs";
 import { runLatexInputScenario } from "./latexInput.mjs";
 import { runImageGeometryScenario } from "./imageGeometry.mjs";
@@ -23,8 +29,11 @@ import { runSvgPaintScenario } from "./svgPaint.mjs";
 import { runSvgTextScenario } from "./svgText.mjs";
 import { runSVGEntryPointsScenario } from "./svgEntryPoints.mjs";
 import { runLucideScenario } from "./lucideIcons.mjs";
+import { runVisualResourcesScenario } from "./visualResources.mjs";
 import { runWorkflowFixesScenario } from "./workflowFixes.mjs";
 import { runWorkflowBundleScenario } from "./workflowBundle.mjs";
+import { runAIAndEmbedsScenario } from "./aiAndEmbeds.mjs";
+import { runIssue3052Scenario } from "./issue3052.mjs";
 import { runTextSaveShortcutScenario } from "./textSaveShortcut.mjs";
 import { runCodeCardScenario } from "./codeCards.mjs";
 import { runKplexOntologyScenario } from "./kplexOntology.mjs";
@@ -37,6 +46,8 @@ import { runExtrasServicesScenario } from "./extrasServices.mjs";
 import { runStabilityScenario } from "./stability.mjs";
 import { runAutomateScenario } from "./automate.mjs";
 import { runCoreInteractionScenario } from "./coreInteraction.mjs";
+import { runRuntimeCompactionScenario } from "./runtimeCompaction.mjs";
+import { runSidepanelPopoutScenario } from "./sidepanelPopout.mjs";
 import { runPDFImportScenario } from "./pdfImport.mjs";
 import { runDeviceMatrix } from "./devices.mjs";
 import { deviceProfiles, breakpointProfiles } from "./deviceProfiles.mjs";
@@ -74,6 +85,8 @@ if (
 const fullProfile = profile === "full" || profile === "regression";
 const coreOnly=process.argv.includes("--core"),coreScenarios=fullProfile||coreOnly;
 const lifecycle = coreScenarios || process.argv.includes("--lifecycle");
+const runtimeCompaction = coreScenarios || process.argv.includes("--runtime-compaction");
+const sidepanelPopout = coreScenarios || process.argv.includes("--sidepanel-popout");
 const migrationComparison = process.argv.includes("--migration-comparison");
 const markdownMigrationControl = process.argv.includes("--markdown-migration-control");
 if (fullProfile && migrationComparison)
@@ -82,13 +95,21 @@ if (fullProfile && markdownMigrationControl)
   throw Error("Host-only Markdown migration is a focused diagnostic, not full coverage");
 const extrasServices =
   coreScenarios || process.argv.includes("--extras-services");
+const touchInvestigations = process.argv.includes("--touch-investigations");
 const devices =
-  fullProfile || profile === "devices" || process.argv.includes("--devices");
+  fullProfile || profile === "devices" || process.argv.includes("--devices") || touchInvestigations;
 const textUndo = coreScenarios || process.argv.includes("--text-undo");
 const stability = coreScenarios || profile === "soak" || process.argv.includes("--stability");
 const nativeCLI = coreScenarios || process.argv.includes("--native-cli");
 const embedRecovery = coreScenarios || process.argv.includes("--embed-recovery");
 const embedControls = coreScenarios || process.argv.includes("--embed-controls");
+const embedRegressions = coreScenarios || process.argv.includes("--embed-regressions");
+const embedReliability = coreScenarios || process.argv.includes("--embed-reliability");
+const frameSemantics = coreScenarios || process.argv.includes("--frame-semantics");
+const contextMenu = coreScenarios || process.argv.includes("--context-menu");
+const issueInvestigations = process.argv.includes("--issue-investigations");
+const issueRegressions = coreScenarios || issueInvestigations || process.argv.includes("--issue-regressions");
+const obsidianCompatibility = coreScenarios || process.argv.includes("--obsidian-compatibility");
 const groupedLinkClick =
   coreScenarios || process.argv.includes("--grouped-link-click");
 const latexInput = coreScenarios || process.argv.includes("--latex-input");
@@ -106,8 +127,12 @@ const svgPaint = process.argv.includes("--svg-paint");
 const svgText = process.argv.includes("--svg-text");
 const svgEntryPoints = process.argv.includes("--svg-entry-points");
 const lucide = coreScenarios || process.argv.includes("--lucide");
+const visualResources = coreScenarios || process.argv.includes("--visual-resources");
 const workflowFixes = coreScenarios || process.argv.includes("--workflow-fixes");
 const workflowBundle = coreScenarios || process.argv.includes("--workflow-bundle");
+const aiAndEmbeds = coreScenarios || process.argv.includes("--ai-and-embeds");
+const issue3052 = coreScenarios || process.argv.includes("--issue-3052");
+const minimapOnly = process.argv.includes("--minimap");
 const textSaveShortcut = workflowBundle || process.argv.includes("--text-save-shortcut");
 const codeCards = workflowBundle || process.argv.includes("--code-cards");
 const kplexOntology = coreScenarios || profile === "devices" || process.argv.includes("--kplex-ontology");
@@ -147,22 +172,36 @@ const flags = [
   "--prepare-only",
   "--behavior-matrix",
   "--lifecycle",
+  "--runtime-compaction",
+  "--sidepanel-popout",
   "--migration-comparison",
   "--markdown-migration-control",
   "--extras-services",
   "--devices",
+  "--touch-investigations",
   "--data-integrity",
   "--workflow-fixes",
   "--workflow-bundle",
+  "--issue-3052",
+  "--minimap",
   "--text-save-shortcut",
   "--code-cards",
   "--kplex-ontology",
   "--lucide",
+  "--visual-resources",
   "--text-undo",
   "--stability",
   "--native-cli",
   "--embed-recovery",
+  "--ai-and-embeds",
   "--embed-controls",
+  "--embed-regressions",
+  "--embed-reliability",
+  "--frame-semantics",
+  "--context-menu",
+  "--issue-regressions",
+  "--obsidian-compatibility",
+  "--issue-investigations",
   "--grouped-link-click",
   "--latex-input",
   "--latex-preview",
@@ -314,6 +353,9 @@ try {
                 }),
             ]
           : []),
+        ...(runtimeCompaction ? [runRuntimeCompactionScenario] : []),
+        ...(sidepanelPopout ? [runSidepanelPopoutScenario] : []),
+        ...(visualResources ? [runVisualResourcesScenario] : []),
         ...(lifecycle ? [runLifecycleScenario] : []),
         ...(migrationComparison ? [
           context => runLifecycleScenario(context),
@@ -354,6 +396,12 @@ try {
         ...(nativeCLI ? [runNativeCLIScenario] : []),
         ...(embedRecovery ? [runEmbedRecoveryScenario] : []),
         ...(embedControls ? [runEmbedControlsScenario] : []),
+        ...(embedRegressions ? [runEmbedRegressionsScenario] : []),
+        ...(embedReliability ? [runEmbedReliabilityScenario] : []),
+        ...(frameSemantics ? [runFrameSemanticsScenario] : []),
+        ...(contextMenu ? [runContextMenuScenario] : []),
+        ...(obsidianCompatibility ? [runObsidianCompatibilityScenario] : []),
+        ...(issueRegressions ? [context => runIssueRegressionsScenario({ ...context, investigateTray: issueInvestigations })] : []),
         ...(groupedLinkClick ? [runGroupedLinkClickScenario] : []),
         ...(latexInput ? [runLatexInputScenario] : []),
         ...(latexPreview
@@ -375,6 +423,9 @@ try {
             ]
           : []),
         ...(workflowBundle ? [runWorkflowBundleScenario] : []),
+        ...(aiAndEmbeds ? [runAIAndEmbedsScenario] : []),
+        ...(issue3052 ? [runIssue3052Scenario] : []),
+        ...(minimapOnly ? [context => runWorkflowBundleScenario({ ...context, minimapOnly: true })] : []),
         ...(textSaveShortcut ? [runTextSaveShortcutScenario] : []),
         ...(codeCards ? [runCodeCardScenario] : []),
         ...(kplexOntology ? [runKplexOntologyScenario] : []),
@@ -418,6 +469,9 @@ try {
         featureCases:focusedCases,
         kplexOntology,
         embedControls,
+        frameSemantics,
+        issueRegressions,
+        touchInvestigations,
       });
       deviceReport.source = combination?.manifests.plugin || source;
       deviceReport.artifacts = report.artifacts.installedHashes;

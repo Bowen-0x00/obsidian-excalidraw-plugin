@@ -15,9 +15,20 @@ export const insertLaTeXToView = (
   view: ExcalidrawView,
   center: boolean = false,
 ): void => {
+  const api = view.excalidrawAPI;
+  const file = view.file;
+  const current = () =>
+    view.excalidrawAPI === api &&
+    view.file === file &&
+    !view.isClosingOrMigrating();
+  if (!api || !current()) {
+    return;
+  }
+
   void (async () => {
     const ea = getEA(view);
     try {
+      ea.setStyle({ strokeColor: api.getAppState().currentItemStrokeColor });
       let scaleX = 1;
       let scaleY = 1;
       if (view.plugin.settings.latexResizeMode === "lastEl") {
@@ -29,8 +40,8 @@ export const insertLaTeXToView = (
               view.excalidrawData.hasEquation(element.fileId),
           )
           .reduce(
-            (latest, current) =>
-              !latest || current.updated > latest.updated ? current : latest,
+            (latest, currentEl) =>
+              !latest || currentEl.updated > latest.updated ? currentEl : latest,
             undefined,
           ) as ExcalidrawImageElement | undefined;
         if (lastLatexElement) {
@@ -40,13 +51,16 @@ export const insertLaTeXToView = (
           const dataURL = equation
             ? await ea.tex2dataURL(equation.latex)
             : null;
+          if (!current()) {
+            return;
+          }
           if (dataURL?.size.width > 0 && dataURL.size.height > 0) {
             scaleX = lastLatexElement.width / dataURL.size.width;
             scaleY = lastLatexElement.height / dataURL.size.height;
           }
         }
       } else {
-        const fontSize = ea.getExcalidrawAPI().getAppState().currentItemFontSize;
+        const fontSize = api.getAppState().currentItemFontSize;
         scaleX = fontSize / 15;
         scaleY = scaleX;
       }
@@ -54,7 +68,7 @@ export const insertLaTeXToView = (
       const formula =
         view.plugin.settings.latexBoilerplate || "\\text{Enter LaTeX}";
       const id = await ea.addLaTex(0, 0, formula, scaleX, scaleY);
-      if (!id) {
+      if (!id || !current()) {
         return;
       }
       if (center) {
@@ -66,6 +80,9 @@ export const insertLaTeXToView = (
         }
       }
       await ea.addElementsToView(!center, false, true);
+      if (!current()) {
+        return;
+      }
       ea.selectElementsInView([id]);
       await view.openLaTeXEditor(id);
     } finally {

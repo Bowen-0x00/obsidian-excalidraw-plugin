@@ -1,4 +1,6 @@
 import { App, Notice, request, requestUrl, TFile } from "obsidian";
+import { readFrameProperty } from "./frameMetadata";
+import { getThumbnailPaddingConfig } from "./thumbnailPadding";
 import { Random } from "roughjs/bin/math";
 import {
   AppState,
@@ -10,10 +12,12 @@ import { errorlog } from "./coreUtils";
 import {
   exportToSvg,
   exportToBlob,
+  exportScene,
   IMAGE_TYPES,
   FRONTMATTER_KEYS,
   EXCALIDRAW_PLUGIN,
   getCommonBoundingBox,
+  getFontFamilyString,
   DEVICE,
   getContainerElement,
   VIEW_TYPE_EXCALIDRAW,
@@ -54,6 +58,8 @@ import { VersionMismatchPrompt } from "src/shared/Dialogs/VersionMismatch";
 import type { ExcalidrawSettings } from "src/core/settingsDefaults";
 import { FileData } from "src/types/embeddedFileLoaderTypes";
 import { ExportSettings } from "src/types/exportUtilTypes";
+import type { SceneArea } from "src/types/excalidrawAutomateTypes";
+import type { ExportSceneConfig } from "@zsviczian/excalidraw/types/excalidraw/scene/export";
 import { UIMode } from "src/shared/Dialogs/UIModeSettingComponent";
 import ExcalidrawView from "../view/ExcalidrawView";
 import { getEmptyDrawingElementsRuntime } from "src/constants/emptydrawing";
@@ -61,6 +67,8 @@ import { makeEntitiesXmlSafe, sanitizedFragment } from "./htmlUtils";
 import { URLs } from "src/constants/safeUrls";
 import { isInstanceOfSVGSVGElement } from "./typechecks";
 import { getInstalledScriptUpdates } from "./scriptLibraryUtils";
+import { applySystemFontSvgPolicy } from "./systemFontSvg";
+import { systemFontName } from "src/core/managers/SystemFonts";
 export { arrayToMap };
 export { errorlog, getDataURL } from "./coreUtils";
 export { addAppendUpdateCustomData } from "./elementCustomDataUtils";
@@ -199,6 +207,31 @@ export function base64StringToBlob(
   return new Blob([buffer], { type: mimeType });
 }
 
+/** Set the viewport in scene coordinates so export-only geometry cannot move the crop. */
+function getAreaExportConfig(
+  area: SceneArea,
+  settings: ExportSettings,
+  state: Partial<AppState>,
+  padding: number,
+  scale = 1,
+): ExportSceneConfig {
+  const frames = settings.frameRendering ?? state.frameRendering;
+  return {
+    x: area.x - padding,
+    y: area.y - padding,
+    width: Math.max(1, area.width + 2 * padding),
+    height: Math.max(1, area.height + 2 * padding),
+    origin: "canvas",
+    fit: "none",
+    padding: 0,
+    scale,
+    theme: settings.withTheme && state.theme === "dark" ? "dark" : "light",
+    canvasBackgroundColor: settings.withBackground ? state.viewBackgroundColor ?? "#ffffff" : false,
+    frameColor: state.frameColor,
+    frames: frames?.enabled === false ? { name: false, outline: false, clip: false } : frames,
+  };
+}
+
 /**
  * Exports an Excalidraw scene to SVG.
  *
@@ -212,6 +245,7 @@ export async function getSVG<TScene extends SceneForExport>(
   srcFile: TFile | null, //if set, will replace markdown links with obsidian links
   overrideFiles?: Record<ExcalidrawElement["id"], BinaryFileData>,
   allowFramePadding: boolean = false,
+  area?: SceneArea,
 ): Promise<SVGSVGElement> {
   let elements: ExcalidrawElement[] = [...scene.elements];
   if (elements.some((el) => el.type === "embeddable")) {
@@ -246,7 +280,24 @@ export async function getSVG<TScene extends SceneForExport>(
             el.isDeleted !== true,
         );
       }
-      svg = await exportToSvg({
+      if (area) {
+        svg = await exportScene({
+          type: "svg",
+          data: { elements: exportElements, appState: scene.appState, files },
+          config: {
+            ...getAreaExportConfig(area, exportSettings, scene.appState, padding),
+            renderEmbeddables: true,
+            inlineRestrictedFonts: exportSettings.inlineRestrictedFonts,
+            ...(exportSettings.skipInliningFonts ? { skipInliningFonts: true } : {}),
+          },
+        });
+      } else if (exportSettings.exportingFrame && padding > 0) {
+        svg = await exportScene({ type: "svg", data: { elements: exportElements, appState: scene.appState, files }, config: {
+          ...getThumbnailPaddingConfig(exportSettings, scene.appState, padding),
+          inlineRestrictedFonts: exportSettings.inlineRestrictedFonts,
+          ...(exportSettings.skipInliningFonts ? { skipInliningFonts: true } : {}), renderEmbeddables: true,
+        } });
+      } else svg = await exportToSvg({
         elements: exportElements,
         appState: {
           ...scene.appState,
@@ -263,12 +314,17 @@ export async function getSVG<TScene extends SceneForExport>(
           exportSettings.frameRendering?.enabled && !allowFramePadding
             ? 0
             : padding,
-        exportingFrame: null,
+        exportingFrame: exportSettings.exportingFrame ?? null,
         renderEmbeddables: true,
         skipInliningFonts: exportSettings.skipInliningFonts,
+        inlineRestrictedFonts: exportSettings.inlineRestrictedFonts,
       });
     }
     if (svg) {
+      if (exportElements.some(element => element.type === "text" && systemFontName(element.fontFamily) !== undefined)) {
+        const systemFonts = EXCALIDRAW_PLUGIN?.getFontManager()?.system;
+        if (systemFonts) applySystemFontSvgPolicy(svg, exportElements, systemFonts, fontFamily => getFontFamilyString({fontFamily}));
+      }
       svg.addClass("excalidraw-svg");
       if (srcFile instanceof TFile) {
         const cssClasses = getFileCSSClasses(srcFile);
@@ -309,6 +365,7 @@ export async function getPNG<TScene extends SceneForExport>(
   scale: number = 1,
   overrideFiles?: BinaryFiles,
   allowFramePadding: boolean = false,
+  area?: SceneArea,
 ): Promise<Blob> {
   try {
     const baseFiles = scene.files ?? {};
@@ -335,6 +392,17 @@ export async function getPNG<TScene extends SceneForExport>(
       );
     }
 
+    if (area) {
+      return await exportScene({
+        type: "png",
+        data: { elements, appState: scene.appState, files: filterFiles(files) },
+        config: getAreaExportConfig(area, exportSettings, scene.appState, padding, scale),
+      });
+    }
+    if (exportSettings.exportingFrame && padding > 0) {
+      return await exportScene({ type: "png", data: { elements, appState: scene.appState, files: filterFiles(files) },
+        config: getThumbnailPaddingConfig(exportSettings, scene.appState, padding, scale) });
+    }
     return await exportToBlob({
       elements,
       appState: {
@@ -348,6 +416,7 @@ export async function getPNG<TScene extends SceneForExport>(
           : {}),
       } as AppState,
       files: filterFiles(files),
+      exportingFrame: exportSettings.exportingFrame ?? null,
       exportPadding:
         exportSettings.frameRendering?.enabled && !allowFramePadding
           ? 0
@@ -383,6 +452,11 @@ export async function getQuickImagePreview(
 ): Promise<Blob | string | null> {
   if (!plugin.settings.displayExportedImageIfAvailable) {
     return null;
+  }
+  const source = plugin.app.vault.getFileByPath(path);
+  if (source) {
+    const thumbnail = readFrameProperty(await plugin.app.vault.cachedRead(source));
+    if (typeof thumbnail === "string" && thumbnail.trim()) return null;
   }
   const imagePath = getIMGFilename(path, extension);
   const file = plugin.app.vault.getAbstractFileByPath(imagePath);
